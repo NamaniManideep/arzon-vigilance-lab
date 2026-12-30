@@ -159,3 +159,11 @@ test('safeSerializeJson serializes valid payloads and rejects oversized payloads
   assert.deepEqual(JSON.parse(ok), { a: 1, b: 'hello' });
   assert.throws(() => safeSerializeJson({ big: 'x'.repeat(200) }, 100), /storage limit/);
 });
+
+test('Blank untouched ICSR submissions never pass the 60% unlock threshold on any case', () => {
+  for (const c of SYNTHETIC_CASES) {
+    const res = gradeIcsrSubmission(c, createBlankIcsrPayload(c));
+    assert.ok(res.accuracyScore < 60, `${c.id} blank payload scored ${res.accuracyScore}%`);
+    assert.ok(res.criticalErrors.length >= 1, `${c.id} blank payload had 0 critical errors`);
+  }
+});
