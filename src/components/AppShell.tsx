@@ -11,6 +11,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  Pencil,
   Shield,
   ShieldAlert,
   X,
@@ -18,7 +19,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { TRANSPARENCY_DISCLAIMER } from '../data/curriculum';
-import type { AppView } from '../types/pv';
+import type { AppView, DegreeType } from '../types/pv';
 import { ArzonBrandLockup } from './ArzonBrand';
 import { ScrollProgressBar, ScrollToTopButton } from './ScrollReveal';
 
@@ -46,7 +47,7 @@ const NAV_ITEMS: {
 ];
 
 export function AppShell({ activeView, onNavigate, breadcrumb, topAction, children }: AppShellProps) {
-  const { profile, isSuperAdmin, isOrgAdmin, isLead, signOut } = useAuth();
+  const { profile, isSuperAdmin, isOrgAdmin, isLead, updateProfileFields, signOut } = useAuth();
   const {
     saveStatus,
     reminders,
@@ -57,6 +58,75 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
   } = useWorkspace();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
+  const [editMobile, setEditMobile] = useState('');
+  const [editDegree, setEditDegree] = useState<DegreeType>('B.Pharm');
+  const [editCollege, setEditCollege] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editDeptTitle, setEditDeptTitle] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSuccess, setProfileSuccess] = useState('');
+
+  const openProfileModal = () => {
+    setEditFullName(profile?.fullName || '');
+    setEditMobile(profile?.mobileNumber || '');
+    setEditDegree(profile?.degree || 'B.Pharm');
+    setEditCollege(profile?.collegeName || '');
+    setEditCity(profile?.city || '');
+    setEditDeptTitle(profile?.departmentTitle || '');
+    setProfileError('');
+    setProfileSuccess('');
+    setProfileModalOpen(true);
+    setMobileOpen(false);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = editFullName.trim();
+    if (trimmedName.length < 2) {
+      setProfileError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    const digits = editMobile.replace(/\D/g, '');
+    if (editMobile.trim() && (digits.length < 7 || digits.length > 15)) {
+      setProfileError('Please enter a valid mobile number (7 to 15 digits) or leave it blank.');
+      return;
+    }
+    setProfileSaving(true);
+    setProfileError('');
+    setProfileSuccess('');
+    try {
+      await updateProfileFields({
+        fullName: trimmedName,
+        ...(editMobile.trim() ? { mobileNumber: editMobile.trim() } : {}),
+        ...(isOrgAdmin
+          ? {
+              departmentTitle: editDeptTitle,
+              city: editCity,
+            }
+          : {
+              degree: editDegree,
+              collegeName: editCollege,
+              city: editCity,
+            }),
+      });
+      setProfileSuccess('Profile saved! Your full name is now updated across the portal.');
+      window.setTimeout(() => {
+        setProfileModalOpen(false);
+        setProfileSuccess('');
+      }, 900);
+    } catch (err) {
+      setProfileError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save your profile right now. Please try again.'
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  };
 
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (item.adminOnly) return isOrgAdmin;
@@ -135,17 +205,23 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
         </div>
 
         <div className="p-3 border-t border-white/[0.08]">
-          <div className="flex items-center gap-2.5 px-2 py-1.5 mb-2">
+          <button
+            type="button"
+            onClick={openProfileModal}
+            className="btn-tactile group w-full flex items-center gap-2.5 px-2 py-2 mb-2 rounded-lg text-left hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08] cursor-pointer"
+            title="Edit full name and profile"
+          >
             <div className="w-8 h-8 rounded-full bg-[#1E232B] border border-[#38BDF8]/30 text-[#38BDF8] text-xs font-semibold flex items-center justify-center shrink-0">
               {initials}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-[#F3F6FA] truncate">{profile?.fullName}</p>
               <p className="text-[11px] text-[#7A8597] truncate">
                 {roleLabel} · {profile?.cohort?.slice(0, 18)}
               </p>
             </div>
-          </div>
+            <Pencil className="w-3.5 h-3.5 text-[#7A8597] group-hover:text-[#38BDF8] shrink-0" />
+          </button>
           <button
             type="button"
             onClick={signOut}
@@ -197,7 +273,21 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
                 );
               })}
             </nav>
-            <div className="p-3 border-t border-white/[0.08]">
+            <div className="p-3 border-t border-white/[0.08] space-y-2">
+              <button
+                type="button"
+                onClick={openProfileModal}
+                className="btn-tactile w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-left hover:bg-white/[0.06] cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-full bg-[#1E232B] border border-[#38BDF8]/30 text-[#38BDF8] text-xs font-semibold flex items-center justify-center shrink-0">
+                  {initials}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-[#F3F6FA] truncate">{profile?.fullName}</p>
+                  <p className="text-[11px] text-[#7A8597] truncate">Edit full name</p>
+                </div>
+                <Pencil className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+              </button>
               <button
                 type="button"
                 onClick={signOut}
@@ -320,6 +410,175 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
                 ))
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Full Name & Profile Modal */}
+      {profileModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+          onClick={() => !profileSaving && setProfileModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#16191F] border border-[#2A303B] rounded-2xl overflow-hidden shadow-2xl"
+          >
+            <div className="p-5 border-b border-white/[0.08] flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#F3F6FA]">Edit Profile</h3>
+                <p className="text-xs text-[#7A8597]">
+                  Update your full name so it displays properly across the portal
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(false)}
+                disabled={profileSaving}
+                className="p-1 text-[#A3ADBC] hover:text-[#F3F6FA] cursor-pointer"
+                aria-label="Close edit profile"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="p-5 space-y-4">
+              <div>
+                <label htmlFor="edit-full-name" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                  Full Name <span className="text-[#FB7185]">*</span>
+                </label>
+                <input
+                  id="edit-full-name"
+                  type="text"
+                  minLength={2}
+                  maxLength={120}
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  placeholder="e.g., Manideep Namani"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">Verified Email</label>
+                <div className="w-full px-3.5 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0B0D10] text-[#94A3B8] truncate">
+                  {profile?.email}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label htmlFor="edit-mobile" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                    Mobile Number
+                  </label>
+                  <input
+                    id="edit-mobile"
+                    type="tel"
+                    value={editMobile}
+                    onChange={(e) => setEditMobile(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full px-3 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none tabular-nums"
+                  />
+                </div>
+                {isOrgAdmin ? (
+                  <div>
+                    <label htmlFor="edit-dept" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                      Role Title
+                    </label>
+                    <input
+                      id="edit-dept"
+                      type="text"
+                      maxLength={100}
+                      value={editDeptTitle}
+                      onChange={(e) => setEditDeptTitle(e.target.value)}
+                      placeholder="PV Trainer / Admin"
+                      className="w-full px-3 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label htmlFor="edit-degree" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                      Qualification
+                    </label>
+                    <select
+                      id="edit-degree"
+                      value={editDegree}
+                      onChange={(e) => setEditDegree(e.target.value as DegreeType)}
+                      className="w-full px-3 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] focus:border-[#38BDF8] focus:outline-none"
+                    >
+                      <option value="B.Pharm">B.Pharm</option>
+                      <option value="M.Pharm">M.Pharm</option>
+                      <option value="Pharm.D">Pharm.D</option>
+                      <option value="Life Sciences">Life Sciences</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {!isOrgAdmin && (
+                  <div>
+                    <label htmlFor="edit-college" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                      College / University
+                    </label>
+                    <input
+                      id="edit-college"
+                      type="text"
+                      maxLength={140}
+                      value={editCollege}
+                      onChange={(e) => setEditCollege(e.target.value)}
+                      placeholder="e.g., Osmania University"
+                      className="w-full px-3 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
+                    />
+                  </div>
+                )}
+                <div className={isOrgAdmin ? 'sm:col-span-2' : ''}>
+                  <label htmlFor="edit-city" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                    City
+                  </label>
+                  <input
+                    id="edit-city"
+                    type="text"
+                    maxLength={80}
+                    value={editCity}
+                    onChange={(e) => setEditCity(e.target.value)}
+                    placeholder="e.g., Hyderabad"
+                    className="w-full px-3 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {profileError && (
+                <p className="text-xs text-[#FB7185] bg-[#F43F5E]/10 border border-[#F43F5E]/30 rounded-lg px-3 py-2">
+                  {profileError}
+                </p>
+              )}
+              {profileSuccess && (
+                <p className="text-xs text-[#34D399] bg-[#10B981]/10 border border-[#34D399]/30 rounded-lg px-3 py-2">
+                  {profileSuccess}
+                </p>
+              )}
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(false)}
+                  disabled={profileSaving}
+                  className="btn-tactile px-4 py-2 text-xs font-medium text-[#CBD5E1] hover:text-[#F3F6FA] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={profileSaving}
+                  className="btn-tactile px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] disabled:opacity-60 cursor-pointer"
+                >
+                  {profileSaving ? 'Saving...' : 'Save Full Name'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

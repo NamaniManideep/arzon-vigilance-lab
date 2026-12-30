@@ -1,13 +1,19 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Award,
   Bell,
   BookOpen,
+  Check,
   CheckCircle2,
+  ChevronRight,
   Circle,
+  ClipboardCheck,
   Compass,
+  FileSearch,
   FolderOpen,
   Lock,
+  ShieldCheck,
   Unlock,
   X,
 } from 'lucide-react';
@@ -72,6 +78,7 @@ export function OverviewDashboard({
   });
   const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
   const [quickTourStep, setQuickTourStep] = useState<number | null>(null);
+  const [inspectedStageIdx, setInspectedStageIdx] = useState<number | null>(null);
 
   const toggleGuide = (hide: boolean) => {
     setGuideHidden(hide);
@@ -109,6 +116,28 @@ export function OverviewDashboard({
   );
   const vivaDone = trainerReview?.completionStatus === 'completed';
 
+  const p1Pct = isLead
+    ? demoTotalCount > 0
+      ? Math.round((demoCompletedCount / demoTotalCount) * 100)
+      : 0
+    : p1AllDone
+    ? 100
+    : Math.min(95, Math.round((Math.min(unlockedWeek - 1, 11) / 11) * 100));
+  const litPct =
+    isLead || totalLitCount === 0
+      ? 0
+      : Math.min(100, Math.round((screenedLitCount / totalLitCount) * 100));
+  const opsChecksDone =
+    (ops.reconciliation.every((r) => r.reconciled) ? 1 : 0) +
+    (ops.qcErrors.every((q) => q.status !== 'Open') ? 1 : 0) +
+    (ops.handoverNotes.trim().length > 40 ? 1 : 0);
+  const opsPct = isLead ? 0 : Math.round((opsChecksDone / 3) * 100);
+  const examChecksDone =
+    (assessment.quizSubmitted ? 1 : 0) +
+    (progress.finalExamSubmitted && progress.finalExamAccuracy >= 90 ? 1 : 0) +
+    (vivaDone ? 1 : 0);
+  const examPct = isLead ? 0 : Math.round((examChecksDone / 3) * 100);
+
   const journeyStages: Array<{
     num: number;
     label: string;
@@ -116,6 +145,11 @@ export function OverviewDashboard({
     detail: string;
     done: boolean;
     locked: boolean;
+    pct: number;
+    accent: string;
+    glow: string;
+    surfaceTint: string;
+    Icon: typeof ClipboardCheck;
     action: () => void;
     cta: string;
   }> = [
@@ -130,6 +164,11 @@ export function OverviewDashboard({
         : `Week ${Math.min(unlockedWeek, 11)} active · Pass Wk 6 to unlock P1`,
       done: isLead ? isDemoComplete : p1AllDone,
       locked: false,
+      pct: p1Pct,
+      accent: '#38BDF8',
+      glow: 'rgba(56, 189, 248, 0.35)',
+      surfaceTint: 'rgba(56, 189, 248, 0.14)',
+      Icon: ClipboardCheck,
       action: () => (isLead ? onOpenCase(nextCaseId) : onOpenWeek(unlockedWeek)),
       cta: isLead
         ? isDemoComplete
@@ -148,6 +187,11 @@ export function OverviewDashboard({
         : 'Locked · Pass 12-Week Task Wk 6',
       done: !isLead && litDone,
       locked: isLead || !isProject2Unlocked,
+      pct: litPct,
+      accent: '#34D399',
+      glow: 'rgba(52, 211, 153, 0.35)',
+      surfaceTint: 'rgba(52, 211, 153, 0.13)',
+      Icon: FileSearch,
       action: () => onNavigate(isLead ? 'literature' : isProject2Unlocked ? 'literature' : 'library'),
       cta: isLead ? 'Enroll to Unlock' : isProject2Unlocked ? 'Continue Screening' : 'Go to Week 1–6 Cases',
     },
@@ -162,6 +206,11 @@ export function OverviewDashboard({
         : `Locked · Finish ${totalLitCount}/${totalLitCount} articles`,
       done: !isLead && opsDone,
       locked: isLead || !isProject3Unlocked,
+      pct: opsPct,
+      accent: '#FBBF24',
+      glow: 'rgba(251, 191, 36, 0.32)',
+      surfaceTint: 'rgba(251, 191, 36, 0.12)',
+      Icon: ShieldCheck,
       action: () => onNavigate(isLead ? 'ops' : isProject3Unlocked ? 'ops' : isProject2Unlocked ? 'literature' : 'library'),
       cta: isLead ? 'Enroll to Unlock' : isProject3Unlocked ? 'Open Quality Desk' : 'Complete Project 1 First',
     },
@@ -178,6 +227,11 @@ export function OverviewDashboard({
         : '360-Q timed exam + Final Case',
       done: !isLead && examDone && vivaDone,
       locked: isLead,
+      pct: examPct,
+      accent: '#7DD3FC',
+      glow: 'rgba(125, 211, 252, 0.35)',
+      surfaceTint: 'rgba(56, 189, 248, 0.14)',
+      Icon: Award,
       action: () => onNavigate('assessment'),
       cta: isLead ? 'Enroll to Unlock' : 'Open Exam & Passport',
     },
@@ -191,38 +245,58 @@ export function OverviewDashboard({
     : !opsDone
     ? 2
     : 3;
+  const selectedStageIdx = inspectedStageIdx ?? activeStageIdx;
   const activeStage = journeyStages[activeStageIdx];
+  const selectedStage = journeyStages[selectedStageIdx];
+  const completedStagesCount = journeyStages.filter((s) => s.done).length;
+  const overallJourneyPct = Math.round(
+    journeyStages.reduce((sum, s) => sum + (s.done ? 100 : s.pct), 0) / journeyStages.length
+  );
+  const railFillPct = (selectedStageIdx / Math.max(1, journeyStages.length - 1)) * 100;
 
-  const rightNowChecklist: Array<{ text: string; done: boolean }> =
-    isLead
-      ? [
+  const getChecklistForStage = (idx: number): Array<{ text: string; done: boolean }> => {
+    if (isLead) {
+      if (idx === 0) {
+        return [
           { text: 'Open your unlocked Week 1 demo safety case file', done: demoCompletedCount > 0 },
           { text: 'Check the 4 facts, confirm seriousness, and write a short summary', done: demoCompletedCount >= 1 },
           { text: 'Complete both free demo cases, then request Student upgrade for Admin approval', done: isDemoComplete },
-        ]
-      : activeStageIdx === 0
-      ? [
-          { text: `Open your active Week ${Math.min(unlockedWeek, 11)} safety case file`, done: gradedPracticeCount > 0 },
-          { text: 'Check the 4 facts, confirm seriousness, and write a short summary', done: gradedPracticeCount >= 2 },
-          { text: `Pass 2 of 3 cases at ≥${minPassAccuracy}% to unlock the next week (Wk 6 unlocks Project 1)`, done: p1Week6Passed },
-        ]
-      : activeStageIdx === 1
-      ? [
-          { text: 'Open Project 1 (Literature Desk) — Article 01 to 12', done: screenedLitCount > 0 },
-          { text: 'Read each short journal summary & pick Include, Exclude, or Escalate', done: screenedLitCount >= Math.ceil(totalLitCount / 2) },
-          { text: `Save all ${totalLitCount}/${totalLitCount} articles to unlock Project 2`, done: litDone },
-        ]
-      : activeStageIdx === 2
-      ? [
-          { text: 'Clear overdue deadlines (SLA) and log follow-up questions', done: ops.queue.every((q) => q.status !== 'Overdue') },
-          { text: 'Mark source-to-database checks reconciled & close open QC errors', done: ops.reconciliation.every((r) => r.reconciled) && openQcCount === 0 },
-          { text: 'Compile your shift handover summary & save', done: ops.handoverNotes.trim().length > 40 },
-        ]
-      : [
-          { text: 'Take the shuffled 25-question timed exam (360-Q pool)', done: Boolean(assessment.quizSubmitted) },
-          { text: 'Pass the locked Week 12 Final Exam case (≥90% accuracy)', done: progress.finalExamSubmitted && progress.finalExamAccuracy >= 90 },
-          { text: 'Complete your Mentor / Admin Viva review for final sign-off', done: vivaDone },
         ];
+      }
+      return [
+        { text: 'Finish your 2 free demo cases inside Step 01', done: isDemoComplete },
+        { text: 'Request Student upgrade for Admin approval', done: profile?.requestedRole === 'student' && profile?.approvalStatus === 'pending' },
+        { text: `Unlock ${journeyStages[idx].title} automatically once enrolled`, done: false },
+      ];
+    }
+    if (idx === 0) {
+      return [
+        { text: `Open your active Week ${Math.min(unlockedWeek, 11)} safety case file`, done: gradedPracticeCount > 0 },
+        { text: 'Check the 4 facts, confirm seriousness, and write a short summary', done: gradedPracticeCount >= 2 },
+        { text: `Pass 2 of 3 cases at ≥${minPassAccuracy}% to unlock the next week (Wk 6 unlocks Project 1)`, done: p1Week6Passed },
+      ];
+    }
+    if (idx === 1) {
+      return [
+        { text: 'Open Project 1 (Literature Desk) — Article 01 to 12', done: screenedLitCount > 0 },
+        { text: 'Read each short journal summary & pick Include, Exclude, or Escalate', done: screenedLitCount >= Math.ceil(totalLitCount / 2) },
+        { text: `Save all ${totalLitCount}/${totalLitCount} articles to unlock Project 2`, done: litDone },
+      ];
+    }
+    if (idx === 2) {
+      return [
+        { text: 'Clear overdue deadlines (SLA) and log follow-up questions', done: ops.queue.every((q) => q.status !== 'Overdue') },
+        { text: 'Mark source-to-database checks reconciled & close open QC errors', done: ops.reconciliation.every((r) => r.reconciled) && openQcCount === 0 },
+        { text: 'Compile your shift handover summary & save', done: ops.handoverNotes.trim().length > 40 },
+      ];
+    }
+    return [
+      { text: 'Take the shuffled 25-question timed exam (360-Q pool)', done: Boolean(assessment.quizSubmitted) },
+      { text: 'Pass the locked Week 12 Final Exam case (≥90% accuracy)', done: progress.finalExamSubmitted && progress.finalExamAccuracy >= 90 },
+      { text: 'Complete your Mentor / Admin Viva review for final sign-off', done: vivaDone },
+    ];
+  };
+  const rightNowChecklist = getChecklistForStage(selectedStageIdx);
 
   const criterionStatus = [
     progress.total >= 70,
@@ -256,7 +330,7 @@ export function OverviewDashboard({
               {isLead ? 'Free Demo Access' : profile?.degree} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> {profile?.cohort} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Target: {profile?.targetRole}
             </p>
             <h1 className="text-3xl lg:text-[2.35rem] font-semibold text-[#F3F6FA]">
-              Welcome{isLead ? '' : ' back'}, <span className="text-[#38BDF8]">{profile?.fullName?.split(' ')[0] || 'Learner'}</span>
+              Welcome{isLead ? '' : ' back'}, <span className="text-[#38BDF8]">{profile?.fullName || 'Learner'}</span>
             </h1>
             <p className="text-xs text-[#A3ADBC] mt-2 max-w-lg">
               {isLead
@@ -368,7 +442,7 @@ export function OverviewDashboard({
         </section>
       )}
 
-      {/* Option A: Visual 4-Step Journey Map + "What to do right now" Mini Checklist */}
+      {/* Kinetic Connected 4-Step Journey Path + Tethered Action Dock */}
       {guideHidden ? (
         <div className="flex justify-end -mt-4">
           <button
@@ -382,23 +456,51 @@ export function OverviewDashboard({
         </div>
       ) : (
         <section
-          className="rounded-2xl border border-[#38BDF8]/30 p-5 lg:p-6 space-y-5"
-          style={{ background: 'linear-gradient(135deg, #16191F 0%, #101A26 100%)' }}
+          className="relative overflow-hidden rounded-2xl border border-[#2E3848] p-5 lg:p-7 space-y-6 shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)]"
+          style={{
+            background: `radial-gradient(ellipse 55% 65% at ${16 + selectedStageIdx * 23}% 8%, ${selectedStage.surfaceTint}, transparent 68%), radial-gradient(ellipse 50% 60% at 92% 95%, rgba(52, 211, 153, 0.08), transparent 70%), linear-gradient(155deg, #121720 0%, #0D1118 65%, #0A0E14 100%)`,
+          }}
         >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-mono text-[#38BDF8] mb-0.5">
-                Your 4-Step Journey Map · Learn it · Do it · Prove it
-              </p>
-              <h2 className="text-base font-semibold text-[#F3F6FA]">
-                Active now: {activeStage.title}
+          {/* Subtle architectural background grid */}
+          <div
+            aria-hidden="true"
+            className="surface-grid-subtle pointer-events-none absolute inset-0 opacity-65"
+          />
+
+          {/* Top Header Bar */}
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono">
+                <span style={{ color: selectedStage.accent }} className="font-semibold">
+                  Your 4-Step Journey Path · Learn it · Do it · Prove it
+                </span>
+                <span className="text-[#475569]" aria-hidden="true">•</span>
+                <span className="text-[#94A3B8] tabular-nums">
+                  {completedStagesCount}/4 Complete · {overallJourneyPct}% Overall
+                </span>
+              </div>
+              <h2 className="text-lg lg:text-xl font-semibold text-[#F3F6FA] flex flex-wrap items-center gap-2">
+                <span>
+                  {selectedStageIdx === activeStageIdx ? 'Active now:' : 'Inspecting stop:'}{' '}
+                  <span style={{ color: selectedStage.accent }}>{selectedStage.title}</span>
+                </span>
               </h2>
             </div>
+
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {selectedStageIdx !== activeStageIdx && (
+                <button
+                  type="button"
+                  onClick={() => setInspectedStageIdx(null)}
+                  className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#38BDF8] bg-[#38BDF8]/10 border border-[#38BDF8]/35 rounded-lg hover:bg-[#38BDF8]/20 cursor-pointer whitespace-nowrap"
+                >
+                  Jump to Active
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setQuickTourStep(0)}
-                className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer whitespace-nowrap"
+                className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#CBD5E1] bg-[#0F1319]/90 border border-white/12 rounded-lg hover:border-[#38BDF8]/50 hover:text-white cursor-pointer whitespace-nowrap"
               >
                 <Compass className="w-3.5 h-3.5 text-[#38BDF8]" />
                 Quick 30-sec guide
@@ -406,7 +508,7 @@ export function OverviewDashboard({
               <button
                 type="button"
                 onClick={() => setCheatSheetOpen(true)}
-                className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer whitespace-nowrap"
+                className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#CBD5E1] bg-[#0F1319]/90 border border-white/12 rounded-lg hover:border-[#38BDF8]/50 hover:text-white cursor-pointer whitespace-nowrap"
               >
                 <BookOpen className="w-3.5 h-3.5 text-[#38BDF8]" />
                 Program Cheat Sheet
@@ -414,7 +516,7 @@ export function OverviewDashboard({
               <button
                 type="button"
                 onClick={() => toggleGuide(true)}
-                className="p-2 text-[#7A8597] hover:text-[#F3F6FA] cursor-pointer"
+                className="p-2 text-[#7A8597] hover:text-[#F3F6FA] cursor-pointer rounded-lg hover:bg-white/[0.05]"
                 aria-label="Hide journey map"
                 title="Hide journey map"
               >
@@ -423,79 +525,382 @@ export function OverviewDashboard({
             </div>
           </div>
 
-          {/* Horizontal Connected 4-Stage Track */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 relative">
-            {journeyStages.map((stage, idx) => {
-              const isCurrent = idx === activeStageIdx && !stage.done;
-              return (
-                <button
-                  key={stage.num}
-                  type="button"
-                  onClick={stage.action}
-                  className={`btn-tactile text-left p-4 rounded-xl border cursor-pointer flex flex-col justify-between gap-2 ${
-                    stage.done
-                      ? 'bg-[#10B981]/10 border-[#34D399]/40'
-                      : isCurrent
-                      ? 'bg-[#38BDF8]/12 border-[#38BDF8]'
-                      : stage.locked
-                      ? 'bg-[#0F1114]/50 border-white/[0.06] opacity-75 hover:border-white/20'
-                      : 'bg-[#0F1114]/80 border-[#2A303B] hover:border-[#38BDF8]/40'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span
-                        className={`w-6 h-6 rounded-full text-[11px] font-mono font-semibold flex items-center justify-center shrink-0 ${
-                          stage.done
-                            ? 'bg-[#34D399] text-[#08111A]'
-                            : isCurrent
-                            ? 'bg-[#38BDF8] text-[#08111A]'
-                            : 'bg-[#1E232B] text-[#7A8597]'
+          {/* DESKTOP: True Connected Horizontal Journey Path */}
+          <div className="relative z-10 hidden lg:block pt-2">
+            {/* Background + Animated Progress Path Rail sitting across node centers */}
+            <div className="relative">
+              <div
+                aria-hidden="true"
+                className="absolute top-[28px] left-[12.5%] right-[12.5%] h-[4px] -translate-y-1/2 rounded-full bg-[#1F2937] overflow-hidden"
+              >
+                <div
+                  className="journey-flow-track h-full rounded-full transition-all duration-500 ease-out"
+                  style={{
+                    width: `${railFillPct}%`,
+                    background: `linear-gradient(90deg, #38BDF8 0%, #34D399 50%, ${selectedStage.accent} 100%)`,
+                    boxShadow: `0 0 18px ${selectedStage.glow}`,
+                  }}
+                />
+              </div>
+
+              {/* Animated directional chevron connectors midway between stops */}
+              {[0, 1, 2].map((segIdx) => {
+                const isLit = segIdx < selectedStageIdx;
+                const isCurrentNext = segIdx === selectedStageIdx;
+                const leftPct = 25 + segIdx * 25;
+                return (
+                  <div
+                    key={segIdx}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-[28px] -translate-x-1/2 -translate-y-1/2 z-10"
+                    style={{ left: `${leftPct}%` }}
+                  >
+                    <div
+                      className={`w-6 h-6 rounded-full flex items-center justify-center border transition-all duration-300 ${
+                        isLit
+                          ? 'bg-[#0F1824] border-[#34D399]/70 text-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.45)]'
+                          : isCurrentNext
+                          ? 'bg-[#0F1824] border-[#38BDF8]/55 text-[#38BDF8]'
+                          : 'bg-[#0E1218] border-white/10 text-[#475569]'
+                      }`}
+                    >
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 ${
+                          isLit || isCurrentNext ? 'journey-chevron-drift' : ''
                         }`}
-                      >
-                        {stage.done ? '✓' : stage.locked ? <Lock className="w-3 h-3" /> : stage.num}
-                      </span>
-                      <span className="text-[10px] font-mono uppercase text-[#7A8597]">
-                        {stage.done ? 'Done' : stage.locked ? 'Locked' : isCurrent ? 'Active' : 'Next'}
-                      </span>
+                      />
                     </div>
-                    <p className="text-[10px] font-mono text-[#38BDF8] mb-0.5">{stage.label}</p>
-                    <p className="text-xs font-semibold text-[#F3F6FA]">{stage.title}</p>
-                    <p className="text-[11px] text-[#A3ADBC] mt-0.5 leading-snug">{stage.detail}</p>
                   </div>
-                </button>
-              );
-            })}
+                );
+              })}
+
+              {/* 4 Connected Milestone Stops */}
+              <div className="grid grid-cols-4 gap-4 relative z-20">
+                {journeyStages.map((stage, idx) => {
+                  const isActive = idx === activeStageIdx && !stage.done;
+                  const isSelected = idx === selectedStageIdx;
+                  const isReached = idx < selectedStageIdx || stage.done;
+                  const Icon = stage.Icon;
+
+                  return (
+                    <div key={stage.num} className="flex flex-col items-center">
+                      {/* Circular Glowing Milestone Node */}
+                      <button
+                        type="button"
+                        onClick={() => setInspectedStageIdx(idx)}
+                        aria-label={`Inspect ${stage.title}`}
+                        className="group relative flex items-center justify-center w-14 h-14 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] transition-transform duration-200 hover:scale-105"
+                      >
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="journey-node-pulse absolute inset-0 rounded-full border-2 pointer-events-none"
+                            style={{ borderColor: stage.accent }}
+                          />
+                        )}
+                        <span
+                          className={`relative flex items-center justify-center w-14 h-14 rounded-full border-2 transition-all duration-300 ${
+                            stage.done
+                              ? 'bg-gradient-to-br from-[#34D399] to-[#059669] border-[#6EE7B7] text-[#05140E] shadow-[0_0_24px_rgba(52,211,153,0.45)]'
+                              : isSelected
+                              ? 'text-[#06111B] shadow-[0_0_28px_var(--node-glow)]'
+                              : isReached
+                              ? 'bg-[#112030] border-[#38BDF8]/70 text-[#38BDF8]'
+                              : stage.locked
+                              ? 'bg-[#0F1319] border-[#26303D] text-[#64748B] group-hover:border-white/30 group-hover:text-[#94A3B8]'
+                              : 'bg-[#131922] border-[#334155] text-[#CBD5E1] group-hover:border-[#38BDF8]/60'
+                          }`}
+                          style={
+                            !stage.done && isSelected
+                              ? {
+                                  background: `linear-gradient(135deg, ${stage.accent} 0%, #0EA5E9 100%)`,
+                                  borderColor: '#E0F2FE',
+                                  ['--node-glow' as string]: stage.glow,
+                                }
+                              : undefined
+                          }
+                        >
+                          {stage.done ? (
+                            <Check className="w-6 h-6 stroke-[2.75]" />
+                          ) : stage.locked ? (
+                            <Lock className="w-5 h-5" />
+                          ) : (
+                            <Icon className="w-5.5 h-5.5" />
+                          )}
+                        </span>
+
+                        {/* Compact step index dot on top-right rim */}
+                        <span
+                          className={`absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center border ${
+                            stage.done
+                              ? 'bg-[#062118] border-[#34D399] text-[#6EE7B7]'
+                              : isSelected
+                              ? 'bg-[#0B121B] border-[#BAE6FD] text-[#F3F6FA]'
+                              : 'bg-[#0F1319] border-[#2A3342] text-[#94A3B8]'
+                          }`}
+                        >
+                          {stage.num}
+                        </span>
+                      </button>
+
+                      {/* Vertical glowing tether stem from node to stage card */}
+                      <div
+                        aria-hidden="true"
+                        className="w-[2px] h-5 transition-all duration-300"
+                        style={{
+                          background: isSelected
+                            ? `linear-gradient(180deg, ${stage.accent} 0%, ${stage.accent}33 100%)`
+                            : stage.done
+                            ? 'linear-gradient(180deg, #34D399 0%, rgba(52,211,153,0.2) 100%)'
+                            : 'rgba(255,255,255,0.08)',
+                        }}
+                      />
+
+                      {/* Tethered Stage Card */}
+                      <div
+                        onClick={() => setInspectedStageIdx(idx)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setInspectedStageIdx(idx);
+                          }
+                        }}
+                        className={`group w-full h-full flex flex-col justify-between p-4 rounded-xl border cursor-pointer transition-all duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+                          isSelected
+                            ? 'bg-[#151D28]/95 -translate-y-0.5 shadow-[0_16px_34px_-18px_rgba(0,0,0,0.95)]'
+                            : stage.done
+                            ? 'bg-[#0F1B18]/80 border-[#34D399]/35 hover:border-[#34D399]/65 hover:-translate-y-0.5'
+                            : stage.locked
+                            ? 'bg-[#0C1016]/70 border-white/[0.06] opacity-75 hover:opacity-100 hover:border-white/20'
+                            : 'bg-[#10151D]/85 border-[#252E3C] hover:border-[#38BDF8]/45 hover:-translate-y-0.5'
+                        }`}
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: stage.accent,
+                                boxShadow: `0 16px 34px -18px rgba(0,0,0,0.95), 0 0 24px -12px ${stage.glow}`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span
+                              className="text-[10px] font-mono font-semibold uppercase tracking-wide"
+                              style={{
+                                color: stage.done
+                                  ? '#34D399'
+                                  : isSelected
+                                  ? stage.accent
+                                  : '#7A8597',
+                              }}
+                            >
+                              {stage.label}
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-semibold uppercase ${
+                                stage.done
+                                  ? 'text-[#34D399]'
+                                  : isActive
+                                  ? 'text-[#38BDF8]'
+                                  : stage.locked
+                                  ? 'text-[#64748B]'
+                                  : 'text-[#94A3B8]'
+                              }`}
+                            >
+                              {stage.done ? 'Done' : isActive ? 'Active' : stage.locked ? 'Locked' : 'Next'}
+                            </span>
+                          </div>
+                          <p className="text-[13px] font-semibold text-[#F3F6FA] leading-snug">
+                            {stage.title}
+                          </p>
+                          <p className="text-[11px] text-[#A3ADBC] mt-1 leading-relaxed">
+                            {stage.detail}
+                          </p>
+                        </div>
+
+                        {/* Slim stage progress bar + quick open action */}
+                        <div className="mt-3.5 space-y-2">
+                          <div className="h-1.5 w-full rounded-full bg-[#1C2430] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500 ease-out"
+                              style={{
+                                width: `${stage.done ? 100 : Math.max(stage.pct, isActive ? 8 : 0)}%`,
+                                backgroundColor: stage.done ? '#34D399' : stage.accent,
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-mono text-[#7A8597] tabular-nums">
+                              {stage.done ? '100%' : `${stage.pct}%`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                stage.action();
+                              }}
+                              className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                              style={{ color: stage.done ? '#34D399' : stage.locked ? '#94A3B8' : stage.accent }}
+                            >
+                              {stage.locked ? 'View gate' : 'Open'}
+                              <ArrowRight className="w-3 h-3 transition-transform duration-200 group-hover:translate-x-0.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          {/* Compact "What to do right now" 3-step Action Box */}
-          <div className="rounded-xl bg-[#0F1114]/90 border border-[#2A303B] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-2 flex-1">
-              <p className="text-xs font-semibold text-[#F3F6FA]">What to do right now</p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {/* MOBILE & TABLET: Vertical Connected Timeline Path */}
+          <div className="relative z-10 lg:hidden pl-1">
+            <div
+              aria-hidden="true"
+              className="absolute left-[23px] top-6 bottom-6 w-[3px] rounded-full bg-[#1F2937]"
+            >
+              <div
+                className="w-full rounded-full transition-all duration-500"
+                style={{
+                  height: `${railFillPct}%`,
+                  background: `linear-gradient(180deg, #38BDF8 0%, ${selectedStage.accent} 100%)`,
+                }}
+              />
+            </div>
+            <div className="space-y-3">
+              {journeyStages.map((stage, idx) => {
+                const isActive = idx === activeStageIdx && !stage.done;
+                const isSelected = idx === selectedStageIdx;
+                const Icon = stage.Icon;
+                return (
+                  <button
+                    key={stage.num}
+                    type="button"
+                    onClick={() => setInspectedStageIdx(idx)}
+                    className={`relative w-full text-left flex items-start gap-3.5 pl-1 pr-3 py-3 rounded-xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#151D28]/95 border-[#38BDF8]/70'
+                        : stage.done
+                        ? 'bg-[#0F1B18]/80 border-[#34D399]/35'
+                        : 'bg-[#10151D]/80 border-[#252E3C]'
+                    }`}
+                  >
+                    <span
+                      className={`relative z-10 w-10 h-10 rounded-full flex items-center justify-center shrink-0 border-2 ${
+                        stage.done
+                          ? 'bg-[#34D399] border-[#6EE7B7] text-[#05140E]'
+                          : isSelected
+                          ? 'bg-[#38BDF8] border-[#BAE6FD] text-[#06111B]'
+                          : stage.locked
+                          ? 'bg-[#0F1319] border-[#26303D] text-[#64748B]'
+                          : 'bg-[#131922] border-[#334155] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="journey-node-pulse absolute inset-0 rounded-full border border-[#38BDF8]"
+                        />
+                      )}
+                      {stage.done ? <Check className="w-4 h-4 stroke-[2.75]" /> : stage.locked ? <Lock className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono text-[#38BDF8]">{stage.label}</span>
+                        <span className="text-[10px] font-mono uppercase text-[#94A3B8]">
+                          {stage.done ? 'Done' : isActive ? 'Active' : stage.locked ? 'Locked' : 'Next'}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-[#F3F6FA] mt-0.5">{stage.title}</p>
+                      <p className="text-[11px] text-[#A3ADBC] mt-0.5">{stage.detail}</p>
+                      <div className="mt-2 h-1 w-full rounded-full bg-[#1C2430] overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${stage.done ? 100 : stage.pct}%`,
+                            backgroundColor: stage.done ? '#34D399' : stage.accent,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tethered "What to do right now" Connected Sub-Path Action Dock */}
+          <div
+            key={selectedStageIdx}
+            className="journey-stage-enter relative z-10 rounded-xl bg-[#0B0F16]/90 border p-4 lg:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+            style={{
+              borderColor: `${selectedStage.accent}45`,
+              boxShadow: `inset 0 1px 0 ${selectedStage.accent}22`,
+            }}
+          >
+            <div className="space-y-3 flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: selectedStage.done ? '#34D399' : selectedStage.accent }}
+                />
+                <p className="text-xs font-semibold text-[#F3F6FA]">
+                  {selectedStageIdx === activeStageIdx
+                    ? 'What to do right now'
+                    : `Stop ${selectedStage.num} path · ${selectedStage.title}`}
+                </p>
+              </div>
+
+              {/* Connected 1 → 2 → 3 micro-path */}
+              <div className="relative grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                <div
+                  aria-hidden="true"
+                  className="hidden md:block absolute top-[11px] left-5 right-12 h-[1px] bg-gradient-to-r from-[#38BDF8]/40 via-[#38BDF8]/20 to-transparent"
+                />
                 {rightNowChecklist.map((item, i) => (
-                  <div key={item.text} className="flex items-start gap-2 text-xs">
+                  <div key={item.text} className="relative flex items-start gap-2.5 text-xs">
                     {item.done ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+                      <CheckCircle2 className="relative z-10 w-5.5 h-5.5 text-[#34D399] bg-[#0B0F16] rounded-full shrink-0" />
                     ) : (
-                      <span className="w-4 h-4 rounded-full border border-[#38BDF8]/60 text-[#38BDF8] text-[10px] font-mono flex items-center justify-center shrink-0 mt-0.5">
+                      <span
+                        className="relative z-10 w-5.5 h-5.5 rounded-full bg-[#0E1621] border text-[10px] font-mono font-bold flex items-center justify-center shrink-0"
+                        style={{
+                          borderColor: `${selectedStage.accent}88`,
+                          color: selectedStage.accent,
+                        }}
+                      >
                         {i + 1}
                       </span>
                     )}
-                    <span className={item.done ? 'text-[#94A3B8] line-through' : 'text-[#E2E8F0]'}>
+                    <span
+                      className={`leading-snug pt-0.5 ${
+                        item.done ? 'text-[#94A3B8] line-through' : 'text-[#E2E8F0]'
+                      }`}
+                    >
                       {item.text}
                     </span>
                   </div>
                 ))}
               </div>
             </div>
+
             <button
               type="button"
-              onClick={activeStage.action}
-              className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap shrink-0"
+              onClick={selectedStage.action}
+              className="btn-tactile group inline-flex items-center justify-center gap-2 px-5 py-3 text-xs font-semibold text-[#06111B] rounded-lg cursor-pointer whitespace-nowrap shrink-0 shadow-[0_10px_24px_-12px_rgba(56,189,248,0.6)]"
+              style={{
+                background: selectedStage.done
+                  ? 'linear-gradient(135deg, #34D399 0%, #6EE7B7 100%)'
+                  : `linear-gradient(135deg, ${selectedStage.accent} 0%, #7DD3FC 100%)`,
+              }}
             >
-              {activeStage.cta}
-              <ArrowRight className="w-3.5 h-3.5" />
+              {selectedStage.cta}
+              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
             </button>
           </div>
         </section>

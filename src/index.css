@@ -375,6 +375,190 @@
   color: var(--comp-accent);
 }
 
+/* Editorial photo card zoom & scrim polish (compositor-only) */
+.photo-zoom-wrap img {
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+.photo-zoom-wrap:hover img,
+.photo-zoom-wrap:focus-visible img {
+  transform: scale(1.045);
+}
+
+/* Subtle architectural grid overlay for depth without visual noise */
+.surface-grid-subtle {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Modal / Lightbox backdrop & panel transitions */
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes modalPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.lightbox-backdrop {
+  animation: modalBackdropIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.lightbox-panel {
+  animation: modalPanelIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Mobile slide-down nav drawer */
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.mobile-drawer {
+  animation: drawerSlideIn 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Subtle interactive tab underline glide */
+.tab-underline {
+  position: relative;
+}
+.tab-underline::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, #38bdf8 0%, #34d399 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.tab-underline[data-active="true"]::after,
+.tab-underline:hover::after {
+  transform: scaleX(1);
+}
+
+/* Smooth horizontal scrollbar hiding for compact tab strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Interactive 4-Step Journey Path animations (compositor-only) */
+@keyframes journeyFlowPulse {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes journeyStageEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.journey-flow-track {
+  position: relative;
+  overflow: hidden;
+}
+
+.journey-flow-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.72) 50%,
+    transparent 100%
+  );
+  animation: journeyFlowPulse 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.journey-stage-enter {
+  animation: journeyStageEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes journeyNodePulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+@keyframes journeyChevronDrift {
+  0%, 100% {
+    transform: translateX(-2px);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(3px);
+    opacity: 1;
+  }
+}
+
+.journey-node-pulse {
+  animation: journeyNodePulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.journey-chevron-drift {
+  animation: journeyChevronDrift 1.9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes heroOrbitalSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hero-orbital-spin {
+  animation: heroOrbitalSpin 48s linear infinite;
+  will-change: transform;
+}
+
 /* Gentle continuous ambient shimmer for hero simulation step indicator */
 @keyframes activeStepProgress {
   from {
@@ -399,7 +583,15 @@
     transform: none !important;
     transition: none !important;
   }
-  .view-enter {
+  .view-enter,
+  .lightbox-backdrop,
+  .lightbox-panel,
+  .mobile-drawer,
+  .journey-stage-enter,
+  .journey-node-pulse,
+  .journey-chevron-drift,
+  .hero-orbital-spin,
+  .journey-flow-track::after {
     animation: none !important;
   }
   .marquee-track,

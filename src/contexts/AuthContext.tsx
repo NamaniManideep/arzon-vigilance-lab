@@ -8,6 +8,7 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updateProfile as firebaseUpdateProfile,
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
@@ -67,12 +68,13 @@ interface AuthContextValue {
   updateProfileFields: (data: {
     fullName: string;
     mobileNumber?: string;
-    degree: DegreeType;
+    degree?: DegreeType;
     collegeName?: string;
     graduationYear?: string;
     city?: string;
-    cohort: string;
-    targetRole: string;
+    cohort?: string;
+    targetRole?: string;
+    departmentTitle?: string;
   }) => Promise<void>;
   requestStudentUpgrade: (options?: {
     accessCode?: string;
@@ -865,16 +867,93 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (data: {
       fullName: string;
       mobileNumber?: string;
-      degree: DegreeType;
+      degree?: DegreeType;
       collegeName?: string;
       graduationYear?: string;
       city?: string;
-      cohort: string;
-      targetRole: string;
+      cohort?: string;
+      targetRole?: string;
+      departmentTitle?: string;
     }) => {
-      await completeOnboarding(data);
+      if (!firebaseUser || !profile) {
+        throw new Error('Please sign in first.');
+      }
+      const cleanName = data.fullName.trim().slice(0, 120);
+      if (cleanName.length < 2) {
+        throw new Error('Please enter your full name (at least 2 characters).');
+      }
+
+      const payload: Record<string, unknown> = {
+        fullName: cleanName,
+        lastActiveAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      const localPatch: Partial<UserProfile> = {
+        fullName: cleanName,
+        lastActiveAtIso: new Date().toISOString(),
+        updatedAtIso: new Date().toISOString(),
+      };
+
+      if (data.mobileNumber !== undefined) {
+        const cleanMobile = data.mobileNumber
+          .replace(/[^\d+\s()-]/g, '')
+          .trim()
+          .slice(0, 20);
+        if (cleanMobile.length >= 7) {
+          payload.mobileNumber = cleanMobile;
+          localPatch.mobileNumber = cleanMobile;
+        }
+      }
+      if (data.degree !== undefined) {
+        payload.degree = data.degree;
+        localPatch.degree = data.degree;
+      }
+      if (data.collegeName !== undefined) {
+        const cleanCollege = data.collegeName.trim().slice(0, 140);
+        payload.collegeName = cleanCollege;
+        localPatch.collegeName = cleanCollege || undefined;
+      }
+      if (data.graduationYear !== undefined) {
+        const cleanGradYear = data.graduationYear.trim().slice(0, 10);
+        payload.graduationYear = cleanGradYear;
+        localPatch.graduationYear = cleanGradYear || undefined;
+      }
+      if (data.city !== undefined) {
+        const cleanCity = data.city.trim().slice(0, 80);
+        payload.city = cleanCity;
+        localPatch.city = cleanCity || undefined;
+      }
+      if (data.cohort !== undefined) {
+        const cleanCohort = data.cohort.trim().slice(0, 60);
+        if (cleanCohort) {
+          payload.cohort = cleanCohort;
+          localPatch.cohort = cleanCohort;
+        }
+      }
+      if (data.targetRole !== undefined) {
+        const cleanRole = data.targetRole.trim().slice(0, 100);
+        if (cleanRole) {
+          payload.targetRole = cleanRole;
+          localPatch.targetRole = cleanRole;
+        }
+      }
+      if (data.departmentTitle !== undefined) {
+        const cleanDept = data.departmentTitle.trim().slice(0, 100);
+        payload.departmentTitle = cleanDept;
+        localPatch.departmentTitle = cleanDept || undefined;
+      }
+
+      const userPath = `users/${firebaseUser.uid}`;
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid), payload);
+        firebaseUpdateProfile(firebaseUser, { displayName: cleanName }).catch(() => {});
+        lastTouchRef.current = Date.now();
+        setProfile((prev) => (prev ? { ...prev, ...localPatch } : prev));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, userPath);
+      }
     },
-    [completeOnboarding]
+    [firebaseUser, profile]
   );
 
   const requestStudentUpgrade = useCallback(

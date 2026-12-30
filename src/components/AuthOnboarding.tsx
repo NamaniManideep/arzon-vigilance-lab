@@ -39,7 +39,7 @@ import {
   LinkedInBrandIcon,
 } from './BrandIcons';
 import { HeroCasePreview } from './HeroCasePreview';
-import { PharmaMotionBackdrop } from './PharmaMotionBackdrop';
+import { MolecularWebGLStage } from './MolecularWebGLStage';
 import {
   Project1LitGraphic,
   Project2OpsGraphic,
@@ -47,7 +47,6 @@ import {
 } from './ProgramCardGraphics';
 import { ScrollProgressBar, ScrollReveal, ScrollToTopButton } from './ScrollReveal';
 
-import heroEditorialImg from '../assets/images/pv_hero_editorial_1798578816251.jpg';
 import mentorAbbasImg from '../assets/images/mentor_abbas_real.webp';
 
 // ALL 18 Official Alumni Company Logos extracted cleanly from PIEP Brochure Page 21
@@ -312,6 +311,7 @@ export function AuthOnboarding() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [activeSection, setActiveSection] = useState('how-it-works');
+  const [heroStepIndex, setHeroStepIndex] = useState(0);
   const [authModalPortal, setAuthModalPortal] = useState<UserRole | null>(null);
   const [reviewsPaused, setReviewsPaused] = useState(false);
 
@@ -344,8 +344,8 @@ export function AuthOnboarding() {
     const needsInvitePass = !isAdminReq && !isLeadReq && !hasExistingDoc && !isSuperAdmin;
     const handleFinish = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!fullName.trim()) {
-        setFormError('Please enter your full name.');
+      if (fullName.trim().length < 2) {
+        setFormError('Please enter your full name (at least 2 characters).');
         return;
       }
       const cleanCode = accessCode.trim().toUpperCase();
@@ -500,12 +500,16 @@ export function AuthOnboarding() {
             )}
 
             <div>
-              <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">Full Name</label>
+              <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                Full Name <span className="text-[#7A8597] font-normal">(shown across the portal)</span>
+              </label>
               <input
                 type="text"
+                minLength={2}
+                maxLength={120}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder={isAdminReq ? 'e.g., Mr. Abbas' : 'e.g., Ananya Sharma'}
+                placeholder={isAdminReq ? 'e.g., Manideep Namani' : 'e.g., Ananya Sharma'}
                 className="w-full px-3.5 py-2.5 text-sm border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
                 required
               />
@@ -684,15 +688,15 @@ export function AuthOnboarding() {
     );
   }
 
-  // Step 1: Proof-Backed Visual Landing with Living DNA & Molecular Motion UI/UX
+  // Step 1: Proof-Backed Visual Landing with Real Three.js WebGL Molecular Scene
   return (
-    <div className="min-h-screen bg-[#0F1114] text-[#F3F6FA] flex flex-col relative overflow-x-clip">
-      {/* Living Background: Drifting Molecular Constellation + Scroll-Linked DNA Double-Helix */}
-      <PharmaMotionBackdrop />
+    <div className="min-h-screen bg-[#0B0E14] text-[#F3F6FA] flex flex-col relative overflow-x-clip">
+      {/* Hardware-accelerated Three.js WebGL double-helix, ligand rings & Fresnel aura synced to hero steps */}
+      <MolecularWebGLStage activeStepIndex={heroStepIndex} />
       <ScrollProgressBar />
 
       {/* Clean 3-Zone Sticky Header */}
-      <header className="sticky top-0 z-40 bg-[#0F1114]/92 backdrop-blur-md border-b border-white/[0.08]">
+      <header className="sticky top-0 z-40 bg-[#0B0E14]/96 border-b border-white/[0.08]">
         <div className="w-full max-w-[1280px] mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-6">
           <a href="#top" className="btn-tactile shrink-0">
             <ArzonBrandLockup theme="dark" fullWallpaper compact />
@@ -759,7 +763,7 @@ export function AuthOnboarding() {
       {authError && (
         <div
           role="alert"
-          className="sticky top-16 z-30 bg-[#1B1014]/95 backdrop-blur-md border-b border-[#FB7185]/40"
+          className="sticky top-16 z-30 bg-[#1B1014]/96 border-b border-[#FB7185]/40"
         >
           <div className="w-full max-w-[1280px] mx-auto px-6 lg:px-10 py-3 flex items-start justify-between gap-4 text-xs text-[#FECDD3]">
             <div className="flex items-start gap-2.5">
@@ -779,17 +783,26 @@ export function AuthOnboarding() {
       )}
 
       <main id="top" className="flex-1 relative z-10">
-        {/* Hero Split — Outcome Headline + Authentic Editorial Pharma Photograph */}
-        <section className="relative border-b border-white/[0.07]">
-          <div className="relative w-full max-w-[1280px] mx-auto px-6 lg:px-10 pt-12 lg:pt-16 pb-14 lg:pb-16">
+        {/* Asymmetric Biotech Hero — Left: 4-Step Live Workflow Panel · Right: Hero Headline & Copy */}
+        <section id="live-walkthrough" className="relative border-b border-white/[0.07]">
+          <div className="relative w-full max-w-[1280px] mx-auto px-6 lg:px-10 pt-10 lg:pt-14 pb-14 lg:pb-16">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-              <div className="lg:col-span-6 flex flex-col justify-center">
+              {/* LEFT: 4-Step Animated Workflow Instrument Panel (synced with 3D WebGL stage) */}
+              <div className="lg:col-span-6 order-2 lg:order-1 flex items-stretch">
+                <HeroCasePreview
+                  activeStepIndex={heroStepIndex}
+                  onStepChange={setHeroStepIndex}
+                />
+              </div>
+
+              {/* RIGHT: Hero Headline, Value Prop, Before->After Strip & Primary Actions */}
+              <div className="lg:col-span-6 order-1 lg:order-2 flex flex-col justify-center lg:pl-2">
                 <p className="text-xs font-medium text-[#38BDF8] mb-4">
                   Arzon Global <span aria-hidden="true" className="text-[#7A8597] mx-1.5">·</span>
                   <span className="text-[#CBD5E1]">PIEP — Pharma Industry Experience Programme</span>
                 </p>
 
-                <h1 className="text-4xl sm:text-5xl lg:text-[3.3rem] leading-[1.08] font-bold text-[#F3F6FA] tracking-[-0.03em] mb-5 [text-wrap:balance]">
+                <h1 className="text-4xl sm:text-5xl lg:text-[3.35rem] leading-[1.07] font-bold text-[#F3F6FA] tracking-[-0.03em] mb-5 [text-wrap:balance]">
                   Don&apos;t just study pharma.{' '}
                   <span className="bg-gradient-to-r from-[#E0F2FE] via-[#38BDF8] to-[#34D399] bg-clip-text text-transparent">
                     Experience the industry
@@ -803,7 +816,7 @@ export function AuthOnboarding() {
 
                 {/* Before -> After Outcome Strip with Visual Arrow Path */}
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 sm:gap-3 mb-7 text-xs">
-                  <div className="p-3.5 rounded-xl bg-[#16191F]/85 backdrop-blur-sm border border-white/[0.1] flex flex-col justify-center">
+                  <div className="p-3.5 rounded-xl bg-[#10151E]/92 border border-white/[0.1] flex flex-col justify-center">
                     <p className="font-semibold text-[#94A3B8] mb-1">Where most start</p>
                     <p className="text-[#CBD5E1]">No real tools · No documented work · Theory only</p>
                   </div>
@@ -816,48 +829,36 @@ export function AuthOnboarding() {
                     </span>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-[#10B981]/12 backdrop-blur-sm border border-[#34D399]/45 flex flex-col justify-center">
+                  <div className="p-3.5 rounded-xl bg-[#0B221D]/90 border border-[#34D399]/45 flex flex-col justify-center">
                     <p className="font-semibold text-[#34D399] mb-1">Where Arzon takes you</p>
                     <p className="text-[#F3F6FA]">12-Week Task · 2 portfolio projects · Job-ready</p>
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-3 mb-6">
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalPortal('lead')}
+                    disabled={signingIn}
+                    className="btn-tactile inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#34D399] hover:bg-[#6EE7B7] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-[0_12px_30px_-14px_rgba(52,211,153,0.65)]"
+                  >
+                    Try Free Demo
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalPortal('student')}
+                    disabled={signingIn}
+                    className="btn-tactile inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    Enter as Student
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+
                 <p className="text-xs text-[#94A3B8]">
                   B.Pharm · M.Pharm · Pharm.D · ISO 9001:2015 · MSME · TASK Supported
                 </p>
-              </div>
-
-              {/* Hero Visual: Authentic Documentary Editorial Pharma Photo */}
-              <div className="lg:col-span-6 flex items-stretch">
-                <div className="relative w-full min-h-[340px] lg:min-h-[420px] rounded-2xl overflow-hidden border border-[#2A303B] bg-[#16191F] flex flex-col justify-end shadow-[0_24px_60px_-28px_rgba(0,0,0,0.85)]">
-                  <img
-                    src={heroEditorialImg}
-                    alt="Pharmacy graduate working at a modern drug safety desk reviewing clinical safety case folders"
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover object-center"
-                  />
-                  <div
-                    className="absolute inset-0 bg-gradient-to-t from-[#0B0D10]/90 via-[#0B0D10]/25 to-transparent"
-                    aria-hidden="true"
-                  />
-                  <div className="relative p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-medium text-[#34D399] mb-1">
-                        Practical Training Environment
-                      </p>
-                      <p className="text-base font-semibold text-[#F3F6FA] leading-snug max-w-sm">
-                        Real-style safety case desks built for fresh pharmacy graduates.
-                      </p>
-                    </div>
-                    <a
-                      href="#live-walkthrough"
-                      className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F1114]/90 border border-white/15 text-xs font-semibold text-[#F3F6FA] hover:border-[#38BDF8]/60 whitespace-nowrap shrink-0 self-start sm:self-auto"
-                    >
-                      See 4-step walkthrough
-                      <ArrowDown className="w-3.5 h-3.5 text-[#38BDF8]" />
-                    </a>
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -998,7 +999,7 @@ export function AuthOnboarding() {
               ].map((card) => (
                 <div
                   key={card.title}
-                  className="card-interactive group bg-[#16191F]/92 backdrop-blur-sm border border-[#2A303B] rounded-2xl overflow-hidden flex flex-col justify-between"
+                  className="card-interactive group bg-[#12161E]/94 border border-[#2A303B] rounded-2xl overflow-hidden flex flex-col justify-between"
                 >
                   <div>
                     {card.graphic}
@@ -1039,7 +1040,7 @@ export function AuthOnboarding() {
         </section>
 
         {/* SECTION 2: Awards, Campuses & Global Events — Compact Landscape 3x2 Gallery */}
-        <section id="proof" className="scroll-mt-20 bg-[#12151A]/65 backdrop-blur-[2px] border-y border-white/[0.08]">
+        <section id="proof" className="scroll-mt-20 bg-[#0D1118]/78 border-y border-white/[0.08]">
           <div className="w-full max-w-[1280px] mx-auto px-6 lg:px-10 py-14 lg:py-16">
             <ScrollReveal variant="up">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-7">
@@ -1071,7 +1072,7 @@ export function AuthOnboarding() {
                   return (
                     <article
                       key={item.title}
-                      className={`rounded-xl border border-[#2A303B] bg-[#16191F]/90 backdrop-blur-md overflow-hidden flex flex-col w-full ${placementClass}`}
+                      className={`rounded-xl border border-[#2A303B] bg-[#12161E]/94 overflow-hidden flex flex-col w-full ${placementClass}`}
                     >
                       <div className="aspect-[16/9] w-full bg-[#0B0D10] overflow-hidden border-b border-white/[0.08]">
                         <img
@@ -1176,7 +1177,7 @@ export function AuthOnboarding() {
         </section>
 
         {/* SECTION 2C: Reach & Impact — Dedicated Pre-Signup Category */}
-        <section id="reach" className="scroll-mt-20 border-b border-white/[0.08] bg-[#12151A]/65 backdrop-blur-[2px]">
+        <section id="reach" className="scroll-mt-20 border-b border-white/[0.08] bg-[#0D1118]/78">
           <div className="w-full max-w-[1280px] mx-auto px-6 lg:px-10 py-14 lg:py-16">
             <ScrollReveal variant="up">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-7">
@@ -1288,7 +1289,7 @@ export function AuthOnboarding() {
         </section>
 
         {/* SECTION 4: Verified Google Reviews — Independent Spacious Section */}
-        <section id="reviews" className="scroll-mt-20 bg-[#12151A]/65 backdrop-blur-[2px] border-y border-white/[0.08]">
+        <section id="reviews" className="scroll-mt-20 bg-[#0D1118]/78 border-y border-white/[0.08]">
           <div className="w-full max-w-[1280px] mx-auto px-6 lg:px-10 py-20 lg:py-24">
             <ScrollReveal variant="up">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
@@ -1378,7 +1379,7 @@ export function AuthOnboarding() {
                       <article
                         key={`${rev.name}-${idx}`}
                         tabIndex={0}
-                        className="review-card w-[252px] sm:w-[272px] shrink-0 bg-[#16191F]/95 backdrop-blur-sm border border-[#2A303B] rounded-xl p-4 flex flex-col justify-between gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+                        className="review-card w-[252px] sm:w-[272px] shrink-0 bg-[#12161E]/95 border border-[#2A303B] rounded-xl p-4 flex flex-col justify-between gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                       >
                         <div>
                           <div className="flex items-center justify-between mb-2.5">
@@ -1439,7 +1440,7 @@ export function AuthOnboarding() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              <div className="lg:col-span-8 bg-[#16191F]/92 backdrop-blur-sm border border-[#2A303B] rounded-2xl p-7 lg:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+              <div className="lg:col-span-8 bg-[#12161E]/94 border border-[#2A303B] rounded-2xl p-7 lg:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-6">
                   <img
                     src={mentorAbbasImg}
@@ -1465,7 +1466,7 @@ export function AuthOnboarding() {
                 </div>
               </div>
 
-              <div className="lg:col-span-4 bg-[#16191F]/92 backdrop-blur-sm border border-[#2A303B] rounded-2xl p-7 flex flex-col justify-between gap-5">
+              <div className="lg:col-span-4 bg-[#12161E]/94 border border-[#2A303B] rounded-2xl p-7 flex flex-col justify-between gap-5">
                 <div>
                   <p className="text-xs font-medium text-[#38BDF8] mb-1">Watch It Happen</p>
                   <h3 className="text-lg font-bold text-[#F3F6FA]">Follow Arzon Global</h3>
@@ -1499,45 +1500,6 @@ export function AuthOnboarding() {
                     <ExternalLink className="w-3.5 h-3.5 text-[#7A8597]" />
                   </a>
                 </div>
-              </div>
-            </div>
-          </ScrollReveal>
-
-          {/* 4-Step Interactive Preview Box — Positioned toward the bottom LEFT of the page as requested */}
-          <ScrollReveal variant="up">
-            <div
-              id="live-walkthrough"
-              className="scroll-mt-24 pt-12 border-t border-white/[0.08] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center"
-            >
-              <div className="lg:col-span-7 flex items-stretch">
-                <HeroCasePreview />
-              </div>
-
-              <div className="lg:col-span-5 space-y-5">
-                <div>
-                  <p className="text-sm font-medium text-[#34D399] mb-2">Interactive Preview</p>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-[#F3F6FA] mb-3">
-                    See the 4-step workflow inside a single safety case.
-                  </h2>
-                  <p className="text-sm text-[#A3ADBC] leading-relaxed">
-                    Before you even create an account, explore how a student reads a raw clinic note, checks the four minimum validity fields, selects the right severity and drug–event term, and submits a case for instant feedback.
-                  </p>
-                </div>
-
-                <ul className="space-y-3 text-sm text-[#CBD5E1]">
-                  <li className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
-                    <span>Click any step on the left to pause auto-cycling and inspect it at your own pace.</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
-                    <span>Full 8-tab case forms, MedDRA/WHO Drug concept coding, and E2B XML export unlock after login.</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
-                    <span>100% synthetic training cases — safe to practice, retry, and learn from mistakes.</span>
-                  </li>
-                </ul>
               </div>
             </div>
           </ScrollReveal>
