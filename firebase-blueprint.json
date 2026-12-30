@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Student or Admin account metadata stored in Firestore under users/{uid} with approval gate and Super Admin flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "mobileNumber": { "type": "string", "minLength": 7, "maxLength": 20 },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "requestedRole": { "type": "string", "enum": ["student", "admin"] },
+        "isSuperAdmin": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "departmentTitle": { "type": "string", "maxLength": 100 },
+        "degree": { "type": "string", "enum": ["B.Pharm", "M.Pharm", "Pharm.D", "Life Sciences"] },
+        "collegeName": { "type": "string", "maxLength": 140 },
+        "graduationYear": { "type": "string", "maxLength": 10 },
+        "city": { "type": "string", "maxLength": 80 },
+        "cohort": { "type": "string", "maxLength": 60 },
+        "targetRole": { "type": "string", "maxLength": 100 },
+        "onboardingComplete": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "unlockedWeekOverride": { "type": "number" },
+        "recommendationTag": { "type": "string", "enum": ["none", "placement_ready", "priority_followup", "mentor_review"] },
+        "leadershipNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "degree", "cohort", "targetRole", "onboardingComplete", "createdAt", "updatedAt"]
+    },
+    "StaffRegistry": {
+      "title": "Approved Admin or Super Admin Registry",
+      "description": "Allowlist records under admins/{uid} and superAdmins/{uid} (max 2 Super Admins).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "CaseWork": {
+      "title": "ICSR Case Submission",
+      "description": "Student draft or graded case record for Project 1 or Week 12 Final Exam.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["draft", "submitted", "graded"] },
+        "isFinalExam": { "type": "boolean" },
+        "accuracyScore": { "type": "number" },
+        "criticalErrorCount": { "type": "number" },
+        "payloadJson": { "type": "string", "maxLength": 60000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "ownerId", "status", "isFinalExam", "accuracyScore", "criticalErrorCount", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "LiteratureState": {
+      "title": "Literature Screening Workspace (12 Articles)",
+      "description": "Student search logs and screening decisions across 12 medical articles for Project 2.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "screenedCount": { "type": "number" },
+        "includedCount": { "type": "number" },
+        "payloadJson": { "type": "string", "maxLength": 60000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "screenedCount", "includedCount", "payloadJson", "updatedAt"]
+    },
+    "OpsQualityState": {
+      "title": "PV Operations and Quality Desk State",
+      "description": "Student SLA tracker, queries, reconciliation, QC errors, CAPAs, and handover summary for Project 3.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "qcCount": { "type": "number" },
+        "capaCount": { "type": "number" },
+        "payloadJson": { "type": "string", "maxLength": 60000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "qcCount", "capaCount", "payloadJson", "updatedAt"]
+    },
+    "AssessmentState": {
+      "title": "Exam and Self-Assessment State",
+      "description": "Student timed exam attempts, signal lab completion, and viva prep.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quizScore": { "type": "number" },
+        "signalLabCompleted": { "type": "boolean" },
+        "payloadJson": { "type": "string", "maxLength": 40000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "quizScore", "signalLabCompleted", "payloadJson", "updatedAt"]
+    },
+    "TrainerReview": {
+      "title": "Admin / Mentor Viva Review",
+      "description": "Viva score (0-15), feedback notes, and completion sign-off recorded inside the unified Admin Portal.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vivaScore": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "completionStatus": { "type": "string", "enum": ["in_progress", "reassessment_needed", "completed"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "trainerUid", "vivaScore", "notes", "completionStatus", "updatedAt"]
+    },
+    "Reminder": {
+      "title": "Student Reminder Message",
+      "description": "Direct inactivity or coaching reminders sent from the unified Admin Portal.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["admin", "trainer"] },
+        "category": { "type": "string", "enum": ["inactivity", "milestone", "feedback", "general"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["unread", "read"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "senderUid", "senderName", "senderRole", "category", "message", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "Super Admin Audit Log",
+      "description": "Immutable log of approvals, rejections, overrides, reminders, viva scores, and Super Admin changes.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["admin", "trainer"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student and Admin profiles with mandatory approval workflow."
+    },
+    "/users/{userId}/caseWork/{caseId}": {
+      "schema": { "$ref": "#/entities/CaseWork" },
+      "description": "ICSR case drafts and grades."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/LiteratureState" },
+      "description": "Literature (12 articles), Ops & Quality, and Exam workspace documents."
+    },
+    "/trainerReviews/{studentUid}": {
+      "schema": { "$ref": "#/entities/TrainerReview" },
+      "description": "Viva evaluations recorded inside the unified Admin Portal."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/StaffRegistry" },
+      "description": "Approved Admins (includes Trainers & Mentors)."
+    },
+    "/superAdmins/{saUid}": {
+      "schema": { "$ref": "#/entities/StaffRegistry" },
+      "description": "Super Admins registry (hard-capped at 2 seats)."
+    },
+    "/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "Direct student reminders."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable Super Admin audit trail."
+    }
+  }
+}

@@ -1,0 +1,446 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "DM Sans", system-ui, -apple-system, sans-serif;
+
+  /* Arzon Global Obsidian + Horizon Sky Palette */
+  --color-obsidian: #0f1114;
+  --color-carbon: #16191f;
+  --color-graphite: #1e232b;
+  --color-slate-line: #2a303b;
+  --color-sky-brand: #38bdf8;
+  --color-sky-deep: #0ea5e9;
+  --color-sky-hover: #7dd3fc;
+  --color-mist: #f3f6fa;
+  --color-silver: #a3adbc;
+  --color-ash: #7a8597;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 84px;
+    color-scheme: dark;
+    background-color: var(--color-obsidian);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-obsidian);
+    color: var(--color-mist);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.025em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle dark scrollbars matching obsidian surfaces */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #12151a;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2b323d;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3d4757;
+  }
+
+  /* Crisp native form control dark styling */
+  input, select, textarea {
+    color-scheme: dark;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid rgba(56, 189, 248, 0.75);
+    outline-offset: 2px;
+  }
+}
+
+/* Tactile click & press interactions (<= 180ms settle, compositor-only) */
+.btn-tactile {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease;
+}
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.card-interactive {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.38);
+}
+.card-interactive:active {
+  transform: translateY(0) scale(0.992);
+}
+
+/* Scroll-reveal transitions (compositor-only opacity + transform) */
+.reveal-section {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 620ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+.reveal-section.reveal-scale {
+  transform: translateY(14px) scale(0.975);
+}
+.reveal-section.reveal-fade {
+  transform: none;
+}
+.reveal-section.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* Smooth view / tab entry motion */
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.view-enter {
+  animation: viewEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Subtle horizontal shimmer surface rule (non-pulsing, static luxury sheen) */
+.horizon-rule {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(56, 189, 248, 0.45) 50%,
+    transparent 100%
+  );
+}
+
+/* Continuous smooth horizontal logo marquee (pause on hover) */
+@keyframes arzonMarqueeScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.marquee-mask {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000000 8%,
+    #000000 92%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000000 8%,
+    #000000 92%,
+    transparent 100%
+  );
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: arzonMarqueeScroll 38s linear infinite;
+  will-change: transform;
+}
+
+.marquee-track-reviews {
+  display: flex;
+  width: max-content;
+  animation: arzonMarqueeScroll 17s linear infinite;
+  will-change: transform;
+}
+
+.marquee-track-reviews[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+.marquee-container:hover .marquee-track,
+.marquee-container:focus-within .marquee-track,
+.marquee-container:hover .marquee-track-reviews,
+.marquee-container:focus-within .marquee-track-reviews {
+  animation-play-state: paused;
+}
+
+/* Interactive spotlight effect on Google review cards */
+.review-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.review-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #4285f4 0%, #34a853 34%, #fbbc05 68%, #ea4335 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.review-strip:hover .review-card:not(:hover) {
+  opacity: 0.56;
+  transform: scale(0.985);
+}
+
+.review-card:hover,
+.review-card:focus-visible {
+  transform: translateY(-5px) scale(1.025);
+  border-color: rgba(56, 189, 248, 0.5);
+  box-shadow: 0 20px 36px -18px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(56, 189, 248, 0.16);
+  z-index: 2;
+}
+
+.review-card:hover::before,
+.review-card:focus-visible::before {
+  transform: scaleX(1);
+}
+
+/* 12-Week Learning Journey: horizontal spotlight rail (zoom + lighter sky tone + left rail + dim siblings) */
+.journey-list:hover .journey-row:not(:hover):not(:focus-visible) {
+  opacity: 0.52;
+  transform: scale(0.992);
+}
+
+.journey-row {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(15, 17, 20, 0.42);
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.journey-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #7dd3fc 0%, #38bdf8 55%, #0284c7 100%);
+  transform: scaleY(0);
+  transform-origin: center;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.journey-row:hover,
+.journey-row:focus-visible {
+  z-index: 2;
+  transform: scale(1.018);
+  background: linear-gradient(
+    90deg,
+    rgba(56, 189, 248, 0.16) 0%,
+    rgba(35, 45, 60, 0.96) 38%,
+    rgba(29, 36, 48, 0.98) 100%
+  );
+  border-color: rgba(56, 189, 248, 0.48);
+  box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(56, 189, 248, 0.14),
+    inset 0 1px 0 rgba(125, 211, 252, 0.16);
+}
+
+.journey-row:hover::before,
+.journey-row:focus-visible::before {
+  transform: scaleY(1);
+}
+
+.journey-row:active {
+  transform: scale(1.004);
+}
+
+/* 9 Core Practical Competencies: architectural module tiles (lift + watermark index zoom + corner bloom + bottom rule) */
+.comp-card {
+  --comp-accent: #38bdf8;
+  --comp-glow: rgba(56, 189, 248, 0.22);
+  --comp-surface: #152230;
+  position: relative;
+  overflow: hidden;
+  background: #0f1114;
+  border: 1px solid #2a303b;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.comp-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 96% 6%,
+    var(--comp-glow) 0%,
+    transparent 58%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.comp-card::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--comp-accent) 0%, transparent 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 300ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.comp-card:hover,
+.comp-card:focus-visible {
+  transform: translateY(-5px) scale(1.018);
+  background: linear-gradient(150deg, var(--comp-surface) 0%, #131820 70%, #10141a 100%);
+  border-color: var(--comp-accent);
+  box-shadow: 0 18px 34px -18px rgba(0, 0, 0, 0.92),
+    0 0 24px -10px var(--comp-glow);
+}
+
+.comp-card:hover::before,
+.comp-card:focus-visible::before {
+  opacity: 1;
+}
+
+.comp-card:hover::after,
+.comp-card:focus-visible::after {
+  transform: scaleX(1);
+}
+
+.comp-card:active {
+  transform: translateY(-2px) scale(1.005);
+}
+
+.comp-watermark {
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.comp-card:hover .comp-watermark,
+.comp-card:focus-visible .comp-watermark {
+  transform: scale(1.18) rotate(-5deg) translate(-2px, -2px);
+  opacity: 0.22;
+  color: var(--comp-accent);
+}
+
+/* Gentle continuous ambient shimmer for hero simulation step indicator */
+@keyframes activeStepProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.step-progress-bar {
+  transform-origin: left center;
+  animation: activeStepProgress 3.6s linear forwards;
+}
+
+/* Smooth reduced-motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .reveal-section {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .view-enter {
+    animation: none !important;
+  }
+  .marquee-track,
+  .marquee-track-reviews {
+    animation: none !important;
+    flex-wrap: wrap;
+    width: auto;
+    justify-content: center;
+  }
+  .step-progress-bar {
+    animation: none !important;
+    transform: scaleX(1);
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Clean light paper print formatting for transcripts, narratives & handovers */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  html, body {
+    color-scheme: light !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .print-full {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .print-full * {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    background-color: transparent !important;
+  }
+}

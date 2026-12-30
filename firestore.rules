@@ -1,0 +1,361 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Only 2 Super Admins allowed: primary bootstrapped email + 1 approved Super Admin seat
+    function isSuperAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'manideepnamani@gmail.com' ||
+        exists(/databases/$(database)/documents/superAdmins/$(request.auth.uid))
+      );
+    }
+
+    // Approved Admin (includes Trainers & Mentors AND Super Admins). Pending admins have ZERO access.
+    function isApprovedAdmin() {
+      return isVerified() && (
+        isSuperAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'degree', 'cohort', 'targetRole', 'onboardingComplete', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'mobileNumber', 'role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'departmentTitle', 'degree', 'collegeName', 'graduationYear', 'city', 'cohort', 'targetRole', 'onboardingComplete', 'lastActiveAt', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128 && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() >= 7 && data.mobileNumber.size() <= 20))
+        && data.role in ['student', 'trainer', 'admin']
+        && (!('requestedRole' in data) || data.requestedRole in ['student', 'admin'])
+        && (!('isSuperAdmin' in data) || data.isSuperAdmin is bool)
+        && (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected'])
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (!('departmentTitle' in data) || (data.departmentTitle is string && data.departmentTitle.size() <= 100))
+        && data.degree in ['B.Pharm', 'M.Pharm', 'Pharm.D', 'Life Sciences']
+        && (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() <= 140))
+        && (!('graduationYear' in data) || (data.graduationYear is string && data.graduationYear.size() <= 10))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && data.cohort is string && data.cohort.size() <= 60
+        && data.targetRole is string && data.targetRole.size() <= 100
+        && data.onboardingComplete is bool
+        && (!('lastActiveAt' in data) || data.lastActiveAt is timestamp)
+        && (!('unlockedWeekOverride' in data) || (data.unlockedWeekOverride is number && data.unlockedWeekOverride >= 0 && data.unlockedWeekOverride <= 12))
+        && (!('recommendationTag' in data) || data.recommendationTag in ['none', 'placement_ready', 'priority_followup', 'mentor_review'])
+        && (!('leadershipNote' in data) || (data.leadershipNote is string && data.leadershipNote.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffRegistry(data, staffUid) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == staffUid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.assignedBy is string && data.assignedBy == request.auth.uid && isValidId(data.assignedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCaseWork(data, ownerId, caseId) {
+      return data.keys().hasAll(['caseId', 'ownerId', 'status', 'isFinalExam', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['caseId', 'ownerId', 'status', 'isFinalExam', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'createdAt', 'updatedAt'])
+        && data.caseId is string && data.caseId == caseId && isValidId(data.caseId)
+        && data.ownerId is string && data.ownerId == ownerId && isValidId(data.ownerId)
+        && data.status in ['draft', 'submitted', 'graded']
+        && data.isFinalExam is bool
+        && data.accuracyScore is number && data.accuracyScore >= 0 && data.accuracyScore <= 100
+        && data.criticalErrorCount is number && data.criticalErrorCount >= 0 && data.criticalErrorCount <= 100
+        && data.payloadJson is string && data.payloadJson.size() <= 60000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceDoc(data, ownerId, docId) {
+      return docId in ['literature', 'ops', 'assessment']
+        && data.keys().hasAll(['ownerId', 'payloadJson', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'screenedCount', 'includedCount', 'qcCount', 'capaCount', 'quizScore', 'signalLabCompleted', 'payloadJson', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == ownerId && isValidId(data.ownerId)
+        && data.payloadJson is string && data.payloadJson.size() <= 60000
+        && data.updatedAt is timestamp
+        && (!('screenedCount' in data) || (data.screenedCount is number && data.screenedCount >= 0 && data.screenedCount <= 500))
+        && (!('includedCount' in data) || (data.includedCount is number && data.includedCount >= 0 && data.includedCount <= 500))
+        && (!('qcCount' in data) || (data.qcCount is number && data.qcCount >= 0 && data.qcCount <= 500))
+        && (!('capaCount' in data) || (data.capaCount is number && data.capaCount >= 0 && data.capaCount <= 500))
+        && (!('quizScore' in data) || (data.quizScore is number && data.quizScore >= 0 && data.quizScore <= 100))
+        && (!('signalLabCompleted' in data) || data.signalLabCompleted is bool);
+    }
+
+    function isValidTrainerReview(data, studentUid) {
+      return data.keys().hasAll(['studentUid', 'trainerUid', 'vivaScore', 'notes', 'completionStatus', 'updatedAt'])
+        && data.keys().hasOnly(['studentUid', 'trainerUid', 'vivaScore', 'notes', 'completionStatus', 'updatedAt'])
+        && data.studentUid is string && data.studentUid == studentUid && isValidId(data.studentUid)
+        && data.trainerUid is string && data.trainerUid == request.auth.uid && isValidId(data.trainerUid)
+        && data.vivaScore is number && data.vivaScore >= 0 && data.vivaScore <= 15
+        && data.notes is string && data.notes.size() <= 4000
+        && data.completionStatus in ['in_progress', 'reassessment_needed', 'completed']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(data) {
+      return data.keys().hasAll(['studentUid', 'senderUid', 'senderName', 'senderRole', 'category', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentUid', 'senderUid', 'senderName', 'senderRole', 'category', 'message', 'status', 'createdAt', 'updatedAt', 'readAt'])
+        && data.studentUid is string && isValidId(data.studentUid)
+        && data.senderUid is string && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.senderRole in ['admin', 'trainer']
+        && data.category in ['inactivity', 'milestone', 'feedback', 'general']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.status in ['unread', 'read']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('readAt' in data) || data.readAt is timestamp);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'detail', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetUid', 'targetName', 'detail', 'createdAt'])
+        && data.actorUid is string && data.actorUid == request.auth.uid && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole in ['admin', 'trainer']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 120))
+        && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
+    // Super Admin seat tracker (hard cap: max 2 UIDs)
+    match /orgConfig/superAdmins {
+      allow get: if isApprovedAdmin();
+      allow create, update: if isSuperAdmin()
+        && incoming().keys().hasAll(['uids', 'updatedAt'])
+        && incoming().keys().hasOnly(['uids', 'updatedAt'])
+        && incoming().uids is list
+        && incoming().uids.size() >= 1
+        && incoming().uids.size() <= 2
+        && incoming().uids[0] is string
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Super Admins registry (strictly capped at 2 accounts via orgConfig/superAdmins)
+    match /superAdmins/{saUid} {
+      allow get: if isValidId(saUid) && (isOwner(saUid) || isApprovedAdmin());
+      allow list: if isApprovedAdmin();
+      allow create: if isSuperAdmin() && isValidId(saUid)
+        && isValidStaffRegistry(incoming(), saUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/orgConfig/superAdmins).data.uids.size() <= 2;
+      allow delete: if isSuperAdmin() && isValidId(saUid)
+        && existing().email != 'manideepnamani@gmail.com';
+      allow update: if false;
+    }
+
+    // Approved Admins registry (includes Trainers & Mentors) — managed ONLY by Super Admins
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isApprovedAdmin());
+      allow list: if isApprovedAdmin();
+      allow create: if isSuperAdmin() && isValidId(adminUid)
+        && isValidStaffRegistry(incoming(), adminUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(adminUid)
+        && isValidStaffRegistry(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'fullName', 'assignedBy', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(adminUid);
+    }
+
+    // Users collection (PII isolated to owner and approved Admins / Super Admins)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isApprovedAdmin());
+      allow list: if isApprovedAdmin();
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Bootstrapped Super Admin self-init
+          (isSuperAdmin() && incoming().role == 'admin' && incoming().approvalStatus == 'approved') ||
+          // All new self-registered Student or Admin profiles MUST enter as pending with zero privileges
+          (incoming().role == 'student'
+            && incoming().approvalStatus == 'pending'
+            && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
+            && !('unlockedWeekOverride' in incoming())
+            && !('recommendationTag' in incoming())
+            && !('leadershipNote' in incoming()))
+        );
+      allow update: if isVerified() && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Owner updates own non-privilege profile fields + heartbeat (role & requestedRole permanently locked)
+          (isOwner(userId)
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && (!('requestedRole' in existing()) || incoming().requestedRole == existing().requestedRole)
+            && (!('approvalStatus' in existing()) || incoming().approvalStatus == existing().approvalStatus)
+            && (!('isSuperAdmin' in existing()) || incoming().isSuperAdmin == existing().isSuperAdmin)
+            && (!('lastActiveAt' in incoming()) || incoming().lastActiveAt == request.time)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobileNumber', 'degree', 'collegeName', 'graduationYear', 'city', 'cohort', 'targetRole', 'departmentTitle', 'onboardingComplete', 'lastActiveAt', 'updatedAt'])) ||
+          // Super Admin has full approval, role, Super Admin seat, and override authority
+          (isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'cohort', 'targetRole', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'updatedAt'])) ||
+          // Approved Admin (incl. Trainers) can approve/reject Students and manage student mentoring overrides (NOT Admin approvals or Super Admin seats)
+          (isApprovedAdmin()
+            && existing().role == 'student'
+            && incoming().role == 'student'
+            && (!('requestedRole' in existing()) || existing().requestedRole == 'student')
+            && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'cohort', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'updatedAt']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(userId)
+        && existing().email != 'manideepnamani@gmail.com';
+
+      // Subcollection: ICSR Case Work
+      match /caseWork/{caseId} {
+        allow get: if isValidId(userId) && isValidId(caseId) && (isOwner(userId) || isApprovedAdmin());
+        allow list: if isOwner(userId) || isApprovedAdmin();
+        allow create: if isVerified() && isValidId(userId) && isValidId(caseId) && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidCaseWork(incoming(), userId, caseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(userId) && isValidId(caseId)
+          && isValidCaseWork(incoming(), userId, caseId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().caseId == existing().caseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(userId)
+              && !(existing().isFinalExam == true && existing().status == 'graded')
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'updatedAt'])) ||
+            (isApprovedAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'updatedAt']))
+          );
+        allow delete: if isVerified() && isValidId(userId) && isValidId(caseId) && (
+          (isOwner(userId) && existing().status == 'draft') ||
+          isApprovedAdmin()
+        );
+      }
+
+      // Subcollection: Literature, Ops & Quality, Assessment workspace docs
+      match /workspace/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isApprovedAdmin());
+        allow list: if isOwner(userId) || isApprovedAdmin();
+        allow create: if isVerified() && isValidId(userId) && isValidId(docId) && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidWorkspaceDoc(incoming(), userId, docId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(userId) && isValidId(docId)
+          && isValidWorkspaceDoc(incoming(), userId, docId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['screenedCount', 'includedCount', 'qcCount', 'capaCount', 'quizScore', 'signalLabCompleted', 'payloadJson', 'updatedAt'])) ||
+            (isApprovedAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly(['quizScore', 'signalLabCompleted', 'payloadJson', 'updatedAt']))
+          );
+        allow delete: if isSuperAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // Trainer/Admin Viva Reviews
+    match /trainerReviews/{studentUid} {
+      allow get: if isValidId(studentUid) && (isOwner(studentUid) || isApprovedAdmin());
+      allow list: if isApprovedAdmin();
+      allow create, update: if isApprovedAdmin() && isValidId(studentUid)
+        && isValidTrainerReview(incoming(), studentUid)
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(studentUid);
+    }
+
+    // Reminders: students read & mark read; approved Admins create & list
+    match /reminders/{reminderId} {
+      allow get: if isValidId(reminderId) && (
+        (isVerified() && existing().studentUid == request.auth.uid) ||
+        isApprovedAdmin()
+      );
+      allow list: if isApprovedAdmin() || (isVerified() && existing().studentUid == request.auth.uid);
+      allow create: if isApprovedAdmin() && isValidId(reminderId)
+        && isValidReminder(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().status == 'unread'
+        && exists(/databases/$(database)/documents/users/$(incoming().studentUid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(reminderId)
+        && isValidReminder(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().senderUid == existing().senderUid
+        && incoming().senderName == existing().senderName
+        && incoming().senderRole == existing().senderRole
+        && incoming().category == existing().category
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().studentUid == request.auth.uid
+            && incoming().status == 'read'
+            && (!('readAt' in incoming()) || incoming().readAt == request.time)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'readAt', 'updatedAt'])) ||
+          (isApprovedAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(reminderId);
+    }
+
+    // Immutable Leadership Audit Log: readable ONLY by Super Admins; append-only by approved Admins
+    match /auditLogs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isApprovedAdmin() && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Connection probe doc
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+  }
+}
