@@ -2,15 +2,15 @@
   "entities": {
     "UserProfile": {
       "title": "User Profile",
-      "description": "Student or Admin account metadata stored in Firestore under users/{uid} with approval gate and Super Admin flag.",
+      "description": "Lead (demo preview), Student, or Admin account metadata stored in Firestore under users/{uid} with approval gate and Super Admin flag.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "mobileNumber": { "type": "string", "minLength": 7, "maxLength": 20 },
-        "role": { "type": "string", "enum": ["student", "admin"] },
-        "requestedRole": { "type": "string", "enum": ["student", "admin"] },
+        "role": { "type": "string", "enum": ["lead", "student", "admin"] },
+        "requestedRole": { "type": "string", "enum": ["lead", "student", "admin"] },
         "isSuperAdmin": { "type": "boolean" },
         "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "approvedBy": { "type": "string", "maxLength": 128 },
@@ -22,6 +22,7 @@
         "cohort": { "type": "string", "maxLength": 60 },
         "targetRole": { "type": "string", "maxLength": 100 },
         "onboardingComplete": { "type": "boolean" },
+        "accessCode": { "type": "string", "minLength": 13, "maxLength": 24, "pattern": "^ARZ-[A-Z0-9]{4}-[A-Z0-9]{4}$" },
         "lastActiveAt": { "type": "string", "format": "date-time" },
         "unlockedWeekOverride": { "type": "number" },
         "recommendationTag": { "type": "string", "enum": ["none", "placement_ready", "priority_followup", "mentor_review"] },
@@ -148,6 +149,26 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorName", "actorRole", "action", "detail", "createdAt"]
+    },
+    "StudentInvite": {
+      "title": "One-Time Student Access Pass",
+      "description": "Single-use invite passcode (optionally bound to one student email) required before new students can register.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 13, "maxLength": 24, "pattern": "^ARZ-[A-Z0-9]{4}-[A-Z0-9]{4}$" },
+        "boundEmail": { "type": "string", "maxLength": 160 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "cohort": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["active", "redeemed", "revoked"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "redeemedByUid": { "type": "string", "maxLength": 128 },
+        "redeemedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "redeemedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "boundEmail", "status", "createdByUid", "createdByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -182,6 +203,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable Super Admin audit trail."
+    },
+    "/studentInvites/{code}": {
+      "schema": { "$ref": "#/entities/StudentInvite" },
+      "description": "Single-use personal student access passes required during student account creation."
     }
   }
 }

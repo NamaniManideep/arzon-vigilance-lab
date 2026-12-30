@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Ban,
   Bell,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   FileDown,
   GraduationCap,
   History,
+  KeyRound,
   Mail,
   MapPin,
   Phone,
@@ -17,10 +21,12 @@ import {
   Search,
   Send,
   Shield,
+  Sparkles,
   Trash2,
   Unlock,
   UserCheck,
   UserCog,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
@@ -28,6 +34,9 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   approveUserProfile,
   assignSuperAdminSeat,
+  convertLeadToStudent,
+  createStudentInvite,
+  listStudentInvites,
   loadCohortMonitoringData,
   MAX_SUPER_ADMINS,
   overrideStudentWeek,
@@ -38,6 +47,7 @@ import {
   resetStudentFinalExam,
   resetStudentQuizAttempt,
   revokeAdminAccess,
+  revokeStudentInvite,
   runCleanSlateReset,
   sendStudentReminder,
   switchAccountCategory,
@@ -49,16 +59,19 @@ import {
 } from '../lib/adminOps';
 import { db, PRIMARY_ADMIN_EMAIL } from '../lib/firebase';
 import { INACTIVITY_THRESHOLD_DAYS } from '../lib/pvEngine';
-import type {
-  AuditLogRecord,
-  RecommendationTag,
-  ReminderRecord,
-  TrainerRegistryEntry,
-  UserProfile,
+import {
+  DEMO_CASE_IDS,
+  type AuditLogRecord,
+  type RecommendationTag,
+  type ReminderRecord,
+  type StudentInviteRecord,
+  type TrainerRegistryEntry,
+  type UserProfile,
 } from '../types/pv';
 
-type AdminTab = 'approvals' | 'students' | 'team' | 'audit';
+type AdminTab = 'approvals' | 'leads' | 'passes' | 'students' | 'team' | 'audit';
 type RosterFilter = 'all' | 'inactive' | 'recommended' | 'completed';
+type LeadFilter = 'all' | 'complete' | 'in_progress' | 'not_started';
 
 export function OrgAdminPortal() {
   const { firebaseUser, profile, isOrgAdmin, isSuperAdmin } = useAuth();
@@ -101,6 +114,25 @@ export function OrgAdminPortal() {
   const [resetPreviewLoading, setResetPreviewLoading] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
 
+  // Personal Student Access Passes state
+  const [invites, setInvites] = useState<StudentInviteRecord[]>([]);
+  const [inviteStudentName, setInviteStudentName] = useState('');
+  const [inviteBoundEmail, setInviteBoundEmail] = useState('');
+  const [inviteCohort, setInviteCohort] = useState('Hyderabad Cohort 2026');
+  const [lastIssuedInvite, setLastIssuedInvite] = useState<StudentInviteRecord | null>(null);
+  const [copiedKey, setCopiedKey] = useState('');
+  const [inviteFilter, setInviteFilter] = useState<'all' | 'active' | 'redeemed' | 'revoked'>('all');
+
+  // Leads (Free Demo) category & conversion modal state
+  const [leadSearch, setLeadSearch] = useState('');
+  const [leadFilter, setLeadFilter] = useState<LeadFilter>('all');
+  const [convertTarget, setConvertTarget] = useState<StudentCohortRow | null>(null);
+  const [convertCohort, setConvertCohort] = useState('Hyderabad Cohort 2026');
+  const [leadNoteTarget, setLeadNoteTarget] = useState<StudentCohortRow | null>(null);
+  const [leadReminderMsg, setLeadReminderMsg] = useState(
+    'Hi! Hope you enjoyed trying the 2 free demo safety cases inside Arzon Vigilance Lab. Ready to unlock all 33 cases, Project 1 (Literature), and Project 2 (Ops & Quality)? Reply to our admissions desk to enroll!'
+  );
+
   const actor: StaffActor | null = useMemo(() => {
     if (!firebaseUser) return null;
     return {
@@ -125,13 +157,17 @@ export function OrgAdminPortal() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const data = await loadCohortMonitoringData(isSuperAdmin);
+      const [data, inviteList] = await Promise.all([
+        loadCohortMonitoringData(isSuperAdmin),
+        listStudentInvites().catch(() => [] as StudentInviteRecord[]),
+      ]);
       setRows(data.rows);
       setPendingStudents(data.pendingStudents);
       setPendingAdmins(data.pendingAdmins);
       setAdmins(data.admins);
       setSuperAdmins(data.superAdmins);
       setAuditLogs(data.auditLogs);
+      setInvites(inviteList);
       if (data.rows.length > 0 && !selectedUid) {
         const firstStudent = data.rows.find((r) => r.profile.role === 'student') || data.rows[0];
         setSelectedUid(firstStudent.profile.uid);
@@ -156,6 +192,10 @@ export function OrgAdminPortal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOrgAdmin, isSuperAdmin]);
 
+  const leadRows = useMemo(
+    () => rows.filter((r) => r.profile.role === 'lead'),
+    [rows]
+  );
   const studentRows = useMemo(
     () => rows.filter((r) => r.profile.role === 'student' && (r.profile.approvalStatus || 'approved') === 'approved'),
     [rows]
@@ -186,6 +226,14 @@ export function OrgAdminPortal() {
     [studentRows]
   );
   const totalPendingCount = pendingStudents.length + (isSuperAdmin ? pendingAdmins.length : 0);
+  const activeInvitesCount = useMemo(
+    () => invites.filter((inv) => inv.status === 'active').length,
+    [invites]
+  );
+  const filteredInvites = useMemo(() => {
+    if (inviteFilter === 'all') return invites;
+    return invites.filter((inv) => inv.status === inviteFilter);
+  }, [invites, inviteFilter]);
 
   // Track exact Super Admin seats occupied (primary email counts as seat #1)
   const effectiveSuperAdminCount = useMemo(() => {
@@ -194,6 +242,29 @@ export function OrgAdminPortal() {
     if (primaryRow) uids.add(primaryRow.profile.uid);
     return Math.max(1, uids.size);
   }, [superAdmins, rows]);
+
+  const filteredLeads = useMemo(() => {
+    const q = leadSearch.trim().toLowerCase();
+    return leadRows.filter((r) => {
+      if (leadFilter === 'complete' && r.demoCompletedCount < DEMO_CASE_IDS.length) return false;
+      if (leadFilter === 'in_progress' && (r.demoCompletedCount === 0 || r.demoCompletedCount >= DEMO_CASE_IDS.length)) return false;
+      if (leadFilter === 'not_started' && r.demoCompletedCount > 0) return false;
+      if (!q) return true;
+      return (
+        r.profile.fullName.toLowerCase().includes(q) ||
+        r.profile.email.toLowerCase().includes(q) ||
+        (r.profile.mobileNumber || '').toLowerCase().includes(q) ||
+        (r.profile.collegeName || '').toLowerCase().includes(q) ||
+        (r.profile.city || '').toLowerCase().includes(q) ||
+        r.profile.cohort.toLowerCase().includes(q)
+      );
+    });
+  }, [leadRows, leadSearch, leadFilter]);
+
+  const demoCompleteLeadsCount = useMemo(
+    () => leadRows.filter((r) => r.demoCompletedCount >= DEMO_CASE_IDS.length).length,
+    [leadRows]
+  );
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -239,6 +310,22 @@ export function OrgAdminPortal() {
       'Last Active',
     ];
     const exportRows = [
+      ...leadRows.map((r) => [
+        r.profile.fullName,
+        r.profile.email,
+        r.profile.mobileNumber || '',
+        'Lead (Demo)',
+        r.profile.degree,
+        r.profile.graduationYear || '',
+        r.profile.collegeName || '',
+        r.profile.city || '',
+        r.profile.cohort,
+        r.profile.targetRole,
+        `Demo ${r.demoCompletedCount}/${DEMO_CASE_IDS.length}`,
+        r.demoAvgScore ?? 0,
+        r.demoCompletedCount,
+        r.lastActiveIso ? r.lastActiveIso.slice(0, 10) : '',
+      ]),
       ...pendingStudents.map((u) => [
         u.fullName,
         u.email,
@@ -279,10 +366,45 @@ export function OrgAdminPortal() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `arzon_vigilance_lab_students_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `arzon_vigilance_lab_contacts_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Exported ${exportRows.length} student contact record${exportRows.length === 1 ? '' : 's'} (CSV)`);
+    showToast(`Exported ${exportRows.length} contact record${exportRows.length === 1 ? '' : 's'} (Leads & Students CSV)`);
+  };
+
+  const handleConfirmConvertLead = async () => {
+    if (!actor || !convertTarget) return;
+    setBusy(true);
+    try {
+      await convertLeadToStudent(actor, convertTarget.profile, convertCohort);
+      showToast(`Converted ${convertTarget.profile.fullName} from Lead to Enrolled Student. Full program unlocked!`);
+      setConvertTarget(null);
+      await refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to convert lead to student.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendLeadReminder = async () => {
+    if (!actor || !leadNoteTarget || !leadReminderMsg.trim()) return;
+    setBusy(true);
+    try {
+      await sendStudentReminder({
+        actor,
+        studentUid: leadNoteTarget.profile.uid,
+        studentName: leadNoteTarget.profile.fullName,
+        category: 'general',
+        message: leadReminderMsg.trim(),
+      });
+      showToast(`Follow-up message sent to ${leadNoteTarget.profile.fullName}'s demo inbox`);
+      setLeadNoteTarget(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to send message.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleApprove = async (target: UserProfile, approveAs: 'student' | 'admin') => {
@@ -465,14 +587,77 @@ export function OrgAdminPortal() {
       setResetConfirmText('');
       setSelectedUid('');
       showToast(
-        `Clean Slate complete: cleared ${cleared.users} user(s), ${cleared.caseWorkDocs} case doc(s), ${cleared.workspaceDocs} workspace doc(s), ${cleared.trainerReviews} review(s), and ${cleared.reminders} reminder(s).`
+        `Clean Slate complete: cleared ${cleared.users} user(s), ${cleared.caseWorkDocs} case doc(s), ${cleared.workspaceDocs} workspace doc(s), ${cleared.trainerReviews} review(s), ${cleared.reminders} reminder(s), and ${cleared.studentInvites} access pass(es).`
       );
+      setLastIssuedInvite(null);
       await refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Clean Slate Reset failed. Please try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleIssueInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actor) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const created = await createStudentInvite(actor, {
+        boundEmail: inviteBoundEmail,
+        studentName: inviteStudentName,
+        cohort: inviteCohort,
+      });
+      setLastIssuedInvite(created);
+      setInvites((prev) => [created, ...prev]);
+      setInviteStudentName('');
+      setInviteBoundEmail('');
+      showToast(`Issued one-time access pass ${created.code}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not issue access pass.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeInvite = async (code: string) => {
+    if (!actor) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      await revokeStudentInvite(actor, code);
+      setInvites((prev) =>
+        prev.map((inv) => (inv.code === code ? { ...inv, status: 'revoked' } : inv))
+      );
+      if (lastIssuedInvite?.code === code) {
+        setLastIssuedInvite(null);
+      }
+      showToast(`Revoked access pass ${code}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not revoke access pass.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, key: string, toastMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      showToast(toastMsg);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 2200);
+    } catch {
+      setErrorMsg('Clipboard copy was blocked by your browser. Please select and copy the code manually.');
+    }
+  };
+
+  const buildInviteShareMessage = (inv: StudentInviteRecord) => {
+    const greeting = inv.studentName ? `Hi ${inv.studentName},` : 'Hi,';
+    const emailLine = inv.boundEmail
+      ? `\nPlease sign up using this verified email: ${inv.boundEmail}`
+      : '';
+    return `${greeting}\n\nYour personal one-time access pass for Arzon Vigilance Lab is:\n${inv.code}${emailLine}\n\nLink: ${window.location.origin}\n\nNote: This code works once. After submitting your profile, our team will complete final approval before unlocking your cases.`;
   };
 
   if (!isOrgAdmin) {
@@ -545,11 +730,17 @@ export function OrgAdminPortal() {
       )}
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
+      <div className="grid grid-cols-2 lg:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
         <div className="p-4">
           <p className="text-xs text-[#A3ADBC]">Pending Approvals</p>
           <p className={`font-mono text-2xl font-semibold tabular-nums mt-0.5 ${totalPendingCount > 0 ? 'text-[#FBBF24]' : 'text-[#34D399]'}`}>
             {totalPendingCount}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-[#A3ADBC]">Demo Leads</p>
+          <p className="font-mono text-2xl font-semibold text-[#34D399] tabular-nums mt-0.5">
+            {leadRows.length}
           </p>
         </div>
         <div className="p-4">
@@ -574,31 +765,44 @@ export function OrgAdminPortal() {
         </div>
       </div>
 
-      {/* Unified Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 bg-[#16191F] border border-[#2A303B] p-1.5 rounded-xl w-fit">
-        {(
-          [
-            { id: 'approvals', label: `Approvals (${totalPendingCount})`, icon: UserCheck },
-            { id: 'students', label: 'Students & Mentoring', icon: ClipboardCheck },
-            { id: 'team', label: 'Admins & Super Admins', icon: UserCog },
-            ...(isSuperAdmin ? ([{ id: 'audit', label: `Audit Log (${auditLogs.length})`, icon: History }] as const) : []),
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
-                tab === t.id ? 'bg-[#38BDF8] text-[#08111A]' : 'text-[#A3ADBC] hover:text-[#F3F6FA] hover:bg-white/[0.05]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
+      {/* Unified Tabs — Leads / Students / Admins Categories */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 bg-[#16191F] border border-[#2A303B] p-1.5 rounded-xl w-fit">
+          {(
+            [
+              { id: 'approvals', label: `Approvals (${totalPendingCount})`, icon: UserCheck },
+              { id: 'leads', label: `Leads (${leadRows.length})`, icon: Sparkles },
+              { id: 'passes', label: `Access Passes (${activeInvitesCount})`, icon: KeyRound },
+              { id: 'students', label: `Students (${studentRows.length})`, icon: ClipboardCheck },
+              { id: 'team', label: 'Admins', icon: UserCog },
+              ...(isSuperAdmin ? ([{ id: 'audit', label: `Audit Log (${auditLogs.length})`, icon: History }] as const) : []),
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+                  tab === t.id
+                    ? t.id === 'leads'
+                      ? 'bg-[#34D399] text-[#08111A]'
+                      : 'bg-[#38BDF8] text-[#08111A]'
+                    : 'text-[#A3ADBC] hover:text-[#F3F6FA] hover:bg-white/[0.05]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-[#7A8597] px-1">
+          Categories: <span className="text-[#34D399] font-medium">Leads</span> = Free Demo (2 cases) ·{' '}
+          <span className="text-[#F3F6FA] font-medium">Students</span> = Enrolled ·{' '}
+          <span className="text-[#38BDF8] font-medium">Admins</span> = Staff
+        </p>
       </div>
 
       {loading ? (
@@ -639,6 +843,12 @@ export function OrgAdminPortal() {
                         {u.collegeName ? ` · ${u.collegeName}` : ''}
                         {u.city ? ` · ${u.city}` : ''} · {u.cohort} · Target role: {u.targetRole}
                       </p>
+                      {u.accessCode && (
+                        <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[11px] font-mono font-semibold text-[#7DD3FC]">
+                          <KeyRound className="w-3 h-3 shrink-0" />
+                          Verified Pass: {u.accessCode}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -709,6 +919,434 @@ export function OrgAdminPortal() {
               )}
             </div>
           )}
+        </div>
+      ) : tab === 'leads' ? (
+        <div className="space-y-4">
+          <div className="bg-[#16191F] border border-[#34D399]/30 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-3.5 h-3.5 text-[#7A8597] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={leadSearch}
+                onChange={(e) => setLeadSearch(e.target.value)}
+                placeholder="Search lead name, email, mobile, college, or city..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#34D399] focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All Leads (${leadRows.length})` },
+                  { id: 'complete', label: `Demo Complete (${demoCompleteLeadsCount})` },
+                  {
+                    id: 'in_progress',
+                    label: `In Progress (${leadRows.filter((r) => r.demoCompletedCount > 0 && r.demoCompletedCount < DEMO_CASE_IDS.length).length})`,
+                  },
+                  {
+                    id: 'not_started',
+                    label: `Not Started (${leadRows.filter((r) => r.demoCompletedCount === 0).length})`,
+                  },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setLeadFilter(f.id)}
+                  className={`btn-tactile px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                    leadFilter === f.id
+                      ? 'bg-[#34D399]/15 border-[#34D399]/50 text-[#34D399]'
+                      : 'bg-[#0F1114] border-[#2A303B] text-[#A3ADBC] hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={handleExportContactsCsv}
+                className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#38BDF8]/35 bg-[#38BDF8]/10 text-[#38BDF8] hover:bg-[#38BDF8]/20 cursor-pointer whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+            <div className="p-4 border-b border-white/[0.08]">
+              <h2 className="text-sm font-semibold text-[#F3F6FA]">
+                Free Demo Leads ({leadRows.length})
+              </h2>
+              <p className="text-xs text-[#94A3B8] mt-0.5 leading-relaxed">
+                Prospective students exploring the 2 Week 1 demo cases. Once a lead enrolls, click{' '}
+                <strong className="text-[#34D399]">Convert to Student</strong> to unlock all 33 cases, Projects 1–2, and the 360-Q Final Exam immediately — their demo grades carry right over.
+              </p>
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#12151A] border-b border-white/[0.08] text-[#7A8597]">
+                <tr>
+                  <th className="py-2.5 px-4 font-semibold">Lead &amp; Contact</th>
+                  <th className="py-2.5 px-3 font-semibold">Academic Profile</th>
+                  <th className="py-2.5 px-3 font-semibold">Demo Progress</th>
+                  <th className="py-2.5 px-3 font-semibold">Joined / Active</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {filteredLeads.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-[#7A8597]">
+                      {leadRows.length === 0
+                        ? 'No Free Demo leads yet. Share the landing page "Try Demo" option with prospective students.'
+                        : 'No leads match this search or filter.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLeads.map((r) => {
+                    const demoDone = r.demoCompletedCount >= DEMO_CASE_IDS.length;
+                    return (
+                      <tr key={r.profile.uid} className="hover:bg-[#1E232B]/55">
+                        <td className="py-3.5 px-4">
+                          <p className="font-semibold text-[#F3F6FA]">{r.profile.fullName}</p>
+                          <a
+                            href={`mailto:${r.profile.email}`}
+                            className="text-[11px] text-[#A3ADBC] hover:text-[#38BDF8] inline-flex items-center gap-1 mt-0.5"
+                          >
+                            <Mail className="w-3 h-3 text-[#38BDF8] shrink-0" />
+                            {r.profile.email}
+                          </a>
+                          {r.profile.mobileNumber && (
+                            <p className="text-[11px] text-[#CBD5E1] tabular-nums mt-0.5">
+                              <a
+                                href={`tel:${r.profile.mobileNumber.replace(/[^\d+]/g, '')}`}
+                                className="hover:text-[#34D399] inline-flex items-center gap-1"
+                              >
+                                <Phone className="w-3 h-3 text-[#34D399] shrink-0" />
+                                {r.profile.mobileNumber}
+                              </a>
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-[11px] text-[#CBD5E1]">
+                          <p className="font-medium">
+                            {r.profile.degree}
+                            {r.profile.graduationYear ? ` (${r.profile.graduationYear})` : ''}
+                          </p>
+                          <p className="text-[#7A8597] mt-0.5">
+                            {r.profile.collegeName || 'College not listed'}
+                            {r.profile.city ? ` · ${r.profile.city}` : ''}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 font-mono font-semibold tabular-nums ${
+                              demoDone
+                                ? 'text-[#34D399]'
+                                : r.demoCompletedCount > 0
+                                ? 'text-[#38BDF8]'
+                                : 'text-[#94A3B8]'
+                            }`}
+                          >
+                            {r.demoCompletedCount} / {DEMO_CASE_IDS.length} Cases
+                          </span>
+                          <p className="text-[11px] text-[#7A8597] tabular-nums mt-0.5">
+                            {r.demoAvgScore !== null
+                              ? `Avg ${r.demoAvgScore}%${demoDone ? ' · Ready' : ''}`
+                              : 'Not graded yet'}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-3 text-[11px] text-[#94A3B8] whitespace-nowrap tabular-nums">
+                          <p>Joined {r.profile.createdAtIso ? r.profile.createdAtIso.slice(0, 10) : '—'}</p>
+                          <p className="text-[#7A8597] mt-0.5">
+                            {r.daysInactive === 0 ? 'Active today' : `${r.daysInactive}d ago`}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setLeadNoteTarget(r)}
+                            className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer"
+                          >
+                            <Send className="w-3 h-3 text-[#38BDF8]" />
+                            Send Message
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setConvertTarget(r);
+                              setConvertCohort(r.profile.cohort || 'Hyderabad Cohort 2026');
+                            }}
+                            className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer disabled:opacity-50"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Convert to Student
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === 'passes' ? (
+        <div className="space-y-5">
+          {/* Issue Personal One-Time Student Access Pass */}
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-[#F3F6FA] inline-flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#38BDF8]" />
+                Issue Personal Student Access Pass
+              </h2>
+              <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
+                Every new student needs a unique one-time code (<span className="font-mono text-[#CBD5E1]">ARZ-XXXX-XXXX</span>) before they can submit their profile. Locking a pass to the student&apos;s exact email ensures nobody else can reuse a forwarded code.
+              </p>
+            </div>
+
+            <form onSubmit={handleIssueInvite} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-medium text-[#CBD5E1] mb-1">
+                  Student Name (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={inviteStudentName}
+                  onChange={(e) => setInviteStudentName(e.target.value)}
+                  placeholder="e.g., Ananya Sharma"
+                  className="w-full px-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-medium text-[#CBD5E1] mb-1">
+                  Lock to Student Email (recommended)
+                </label>
+                <input
+                  type="email"
+                  maxLength={160}
+                  value={inviteBoundEmail}
+                  onChange={(e) => setInviteBoundEmail(e.target.value)}
+                  placeholder="student@gmail.com"
+                  className="w-full px-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-medium text-[#CBD5E1] mb-1">
+                  Batch / Cohort
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={inviteCohort}
+                  onChange={(e) => setInviteCohort(e.target.value)}
+                  placeholder="Hyderabad Cohort 2026"
+                  className="w-full px-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="btn-tactile w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Generate Pass
+                </button>
+              </div>
+            </form>
+
+            {lastIssuedInvite && (
+              <div className="p-4 rounded-xl bg-[#0B151D] border border-[#38BDF8]/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-[11px] font-semibold text-[#34D399]">
+                    Pass Ready — Share privately with this student
+                  </p>
+                  <p className="font-mono text-2xl font-bold tracking-wider text-[#F3F6FA] tabular-nums">
+                    {lastIssuedInvite.code}
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">
+                    {lastIssuedInvite.studentName ? `${lastIssuedInvite.studentName} · ` : ''}
+                    {lastIssuedInvite.boundEmail
+                      ? `Locked to ${lastIssuedInvite.boundEmail}`
+                      : 'Single-use (unlocked email)'}
+                    {lastIssuedInvite.cohort ? ` · ${lastIssuedInvite.cohort}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        lastIssuedInvite.code,
+                        `code-${lastIssuedInvite.code}`,
+                        `Copied code ${lastIssuedInvite.code}`
+                      )
+                    }
+                    className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedKey === `code-${lastIssuedInvite.code}` ? (
+                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    )}
+                    Copy Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        buildInviteShareMessage(lastIssuedInvite),
+                        `msg-${lastIssuedInvite.code}`,
+                        'Copied ready-to-send WhatsApp / email message'
+                      )
+                    }
+                    className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedKey === `msg-${lastIssuedInvite.code}` ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    Copy WhatsApp Message
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Issued Passes Registry */}
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+            <div className="p-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[#F3F6FA]">Issued Access Passes ({invites.length})</h3>
+                <p className="text-xs text-[#7A8597] mt-0.5">
+                  Revoke any unused pass immediately if it was issued by mistake or forwarded.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['all', 'active', 'redeemed', 'revoked'] as const).map((statusKey) => (
+                  <button
+                    key={statusKey}
+                    type="button"
+                    onClick={() => setInviteFilter(statusKey)}
+                    className={`btn-tactile px-2.5 py-1 text-[11px] font-medium rounded-lg border capitalize cursor-pointer whitespace-nowrap ${
+                      inviteFilter === statusKey
+                        ? 'bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]'
+                        : 'bg-[#0F1114] border-[#2A303B] text-[#A3ADBC] hover:text-[#F3F6FA]'
+                    }`}
+                  >
+                    {statusKey}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#12151A] border-b border-white/[0.08] text-[#7A8597]">
+                <tr>
+                  <th className="py-2.5 px-4 font-semibold">Access Code</th>
+                  <th className="py-2.5 px-3 font-semibold">Recipient / Lock</th>
+                  <th className="py-2.5 px-3 font-semibold">Status</th>
+                  <th className="py-2.5 px-3 font-semibold">Issued / Redeemed</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {filteredInvites.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-[#7A8597]">
+                      No access passes match this filter yet.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInvites.map((inv) => (
+                    <tr key={inv.code} className="hover:bg-[#1E232B]/50">
+                      <td className="py-3 px-4 font-mono font-semibold text-[#F3F6FA] whitespace-nowrap">
+                        {inv.code}
+                      </td>
+                      <td className="py-3 px-3">
+                        <p className="text-[#CBD5E1] font-medium">
+                          {inv.studentName || 'Any invited student'}
+                        </p>
+                        <p className="text-[11px] text-[#7A8597]">
+                          {inv.boundEmail ? `Locked to ${inv.boundEmail}` : 'Unlocked single-use'}
+                          {inv.cohort ? ` · ${inv.cohort}` : ''}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {inv.status === 'active' ? (
+                          <span className="font-semibold text-[#34D399]">Active</span>
+                        ) : inv.status === 'redeemed' ? (
+                          <span className="font-semibold text-[#38BDF8]">Redeemed</span>
+                        ) : (
+                          <span className="font-semibold text-[#FB7185]">Revoked</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-[11px] text-[#94A3B8]">
+                        <p className="tabular-nums">
+                          Issued {inv.createdAtIso ? inv.createdAtIso.slice(0, 10) : '—'} by {inv.createdByName}
+                        </p>
+                        {inv.status === 'redeemed' && (
+                          <p className="text-[#7DD3FC] tabular-nums mt-0.5">
+                            Used by {inv.redeemedByEmail || 'student'}
+                            {inv.redeemedAtIso ? ` (${inv.redeemedAtIso.slice(0, 10)})` : ''}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                        {inv.status === 'active' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyText(
+                                  inv.code,
+                                  `row-code-${inv.code}`,
+                                  `Copied code ${inv.code}`
+                                )
+                              }
+                              className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer"
+                            >
+                              {copiedKey === `row-code-${inv.code}` ? (
+                                <Check className="w-3 h-3 text-[#34D399]" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              Copy
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyText(
+                                  buildInviteShareMessage(inv),
+                                  `row-msg-${inv.code}`,
+                                  'Copied WhatsApp message'
+                                )
+                              }
+                              className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/30 rounded-lg hover:bg-[#34D399]/20 cursor-pointer"
+                            >
+                              <Send className="w-3 h-3" />
+                              Message
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleRevokeInvite(inv.code)}
+                              className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[#FB7185] bg-[#0F1114] border border-[#FB7185]/30 rounded-lg hover:bg-[#FB7185]/10 cursor-pointer disabled:opacity-40"
+                            >
+                              <Ban className="w-3 h-3" />
+                              Revoke
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : tab === 'students' ? (
         <div className="space-y-4">
@@ -1354,7 +1992,7 @@ export function OrgAdminPortal() {
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs bg-[#0F1114] border border-[#2A303B] rounded-xl p-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs bg-[#0F1114] border border-[#2A303B] rounded-xl p-4">
                   <div>
                     <p className="text-[#7A8597]">User Profiles</p>
                     <p className="font-mono text-lg font-semibold text-[#F3F6FA] tabular-nums">{resetPreview.users}</p>
@@ -1378,6 +2016,10 @@ export function OrgAdminPortal() {
                   <div>
                     <p className="text-[#7A8597]">Reminders</p>
                     <p className="font-mono text-lg font-semibold text-[#F3F6FA] tabular-nums">{resetPreview.reminders}</p>
+                  </div>
+                  <div>
+                    <p className="text-[#7A8597]">Access Passes</p>
+                    <p className="font-mono text-lg font-semibold text-[#F3F6FA] tabular-nums">{resetPreview.studentInvites}</p>
                   </div>
                 </div>
 
@@ -1422,6 +2064,133 @@ export function OrgAdminPortal() {
                 className="btn-tactile px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#FB7185] rounded-lg cursor-pointer disabled:opacity-40"
               >
                 {busy ? 'Clearing data...' : 'Permanently Clear Data'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Convert Lead -> Student Confirmation Modal */}
+      {convertTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md bg-[#16191F] border border-[#34D399]/40 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#F3F6FA] inline-flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-[#34D399]" />
+                  Convert Lead to Enrolled Student?
+                </h3>
+                <p className="text-xs text-[#A3ADBC] mt-1">
+                  Unlocks all 33 cases, Projects 1–2, and the 360-Q Final Exam immediately for{' '}
+                  <strong className="text-[#F3F6FA]">{convertTarget.profile.fullName}</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConvertTarget(null)}
+                className="text-[#A3ADBC] hover:text-[#F3F6FA] p-1 cursor-pointer"
+                aria-label="Close convert dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-[#0F1114] border border-[#2A303B] rounded-xl p-3.5 text-xs space-y-1 text-[#CBD5E1]">
+              <p><strong className="text-[#F3F6FA]">Email:</strong> {convertTarget.profile.email}</p>
+              <p><strong className="text-[#F3F6FA]">Mobile:</strong> {convertTarget.profile.mobileNumber || 'Not provided'}</p>
+              <p>
+                <strong className="text-[#F3F6FA]">Demo Work Saved:</strong>{' '}
+                {convertTarget.demoCompletedCount}/{DEMO_CASE_IDS.length} cases graded
+                {convertTarget.demoAvgScore !== null ? ` (avg ${convertTarget.demoAvgScore}%)` : ''} — carries straight into Week 1.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="convert-cohort-input" className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
+                Assign Batch / Cohort
+              </label>
+              <input
+                id="convert-cohort-input"
+                type="text"
+                maxLength={60}
+                value={convertCohort}
+                onChange={(e) => setConvertCohort(e.target.value)}
+                placeholder="Hyderabad Cohort 2026"
+                className="w-full px-3.5 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] focus:border-[#34D399] focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConvertTarget(null)}
+                className="btn-tactile px-3.5 py-2 text-xs text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmConvertLead}
+                className="btn-tactile px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer disabled:opacity-50"
+              >
+                {busy ? 'Converting...' : 'Confirm & Unlock Full Access'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Send Follow-Up Message to Lead Modal */}
+      {leadNoteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md bg-[#16191F] border border-[#38BDF8]/40 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#F3F6FA]">Message {leadNoteTarget.profile.fullName}</h3>
+                <p className="text-xs text-[#A3ADBC] mt-0.5">
+                  Appears inside their Free Demo dashboard inbox ({leadNoteTarget.profile.email}).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setLeadNoteTarget(null)}
+                className="text-[#A3ADBC] hover:text-[#F3F6FA] p-1 cursor-pointer"
+                aria-label="Close message dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={4}
+              value={leadReminderMsg}
+              onChange={(e) => setLeadReminderMsg(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] focus:border-[#38BDF8] focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setLeadNoteTarget(null)}
+                className="btn-tactile px-3.5 py-2 text-xs text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy || !leadReminderMsg.trim()}
+                onClick={handleSendLeadReminder}
+                className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {busy ? 'Sending...' : 'Send to Lead Inbox'}
               </button>
             </div>
           </div>

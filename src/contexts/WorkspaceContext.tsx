@@ -30,14 +30,15 @@ import {
   safeSerializeJson,
   type WeekUnlockProgress,
 } from '../lib/pvEngine';
-import type {
-  AssessmentWorkspaceState,
-  CaseWorkRecord,
-  IcsrPayload,
-  LiteratureWorkspaceState,
-  OpsQualityWorkspaceState,
-  ReminderRecord,
-  TrainerReviewRecord,
+import {
+  DEMO_CASE_IDS,
+  type AssessmentWorkspaceState,
+  type CaseWorkRecord,
+  type IcsrPayload,
+  type LiteratureWorkspaceState,
+  type OpsQualityWorkspaceState,
+  type ReminderRecord,
+  type TrainerReviewRecord,
 } from '../types/pv';
 import { useAuth } from './AuthContext';
 
@@ -97,6 +98,12 @@ interface WorkspaceContextValue {
   trainerUnlockAll: boolean;
   setTrainerUnlockAll: (val: boolean) => void;
   isWeekUnlocked: (weekNumber: number) => boolean;
+  isCaseUnlocked: (caseId: string) => boolean;
+  isDemoCase: (caseId: string) => boolean;
+  demoCompletedCount: number;
+  demoTotalCount: number;
+  demoAvgScore: number | null;
+  isDemoComplete: boolean;
   screenedLitCount: number;
   totalLitCount: number;
   isProject2Unlocked: boolean;
@@ -120,7 +127,7 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const { authReady, firebaseUser, profile, isTrainer, isApproved, touchActivity } = useAuth();
+  const { authReady, firebaseUser, profile, isTrainer, isLead, isApproved, touchActivity } = useAuth();
   const [loading, setLoading] = useState(true);
   const [caseWorks, setCaseWorks] = useState<Record<string, CaseWorkRecord>>({});
   const [literature, setLiterature] = useState<LiteratureWorkspaceState>(DEFAULT_LIT_STATE);
@@ -171,10 +178,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         // 2. Load workspace docs + trainer review + direct reminders (bounded)
         const wsPath = `users/${uid}/workspace`;
         const [litSnap, opsSnap, asmSnap, revSnap, remSnap] = await Promise.all([
-          getDoc(doc(db, wsPath, 'literature')),
-          getDoc(doc(db, wsPath, 'ops')),
-          getDoc(doc(db, wsPath, 'assessment')),
-          getDoc(doc(db, 'trainerReviews', uid!)),
+          getDoc(doc(db, wsPath, 'literature')).catch(() => null),
+          getDoc(doc(db, wsPath, 'ops')).catch(() => null),
+          getDoc(doc(db, wsPath, 'assessment')).catch(() => null),
+          getDoc(doc(db, 'trainerReviews', uid!)).catch(() => null),
           getDocs(
             query(
               collection(db, 'reminders'),
@@ -186,7 +193,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
         if (!cancelled) {
           setCaseWorks(nextCases);
-          if (litSnap.exists()) {
+          if (litSnap?.exists()) {
             try {
               setLiterature(JSON.parse(String(litSnap.data().payloadJson)));
             } catch {
@@ -195,7 +202,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           } else {
             setLiterature(DEFAULT_LIT_STATE);
           }
-          if (opsSnap.exists()) {
+          if (opsSnap?.exists()) {
             try {
               setOps(JSON.parse(String(opsSnap.data().payloadJson)));
             } catch {
@@ -204,7 +211,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           } else {
             setOps(DEFAULT_OPS_STATE);
           }
-          if (asmSnap.exists()) {
+          if (asmSnap?.exists()) {
             try {
               setAssessment(JSON.parse(String(asmSnap.data().payloadJson)));
             } catch {
@@ -213,7 +220,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           } else {
             setAssessment(DEFAULT_ASSESSMENT_STATE);
           }
-          if (revSnap.exists()) {
+          if (revSnap?.exists()) {
             const r = revSnap.data();
             setTrainerReview({
               studentUid: String(r.studentUid),
@@ -290,6 +297,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const saveCaseWork = useCallback(
     async (caseId: string, payload: IcsrPayload, submitForGrade = false): Promise<CaseWorkRecord> => {
       if (!uid) throw new Error('Not authenticated');
+      if (isLead && !(DEMO_CASE_IDS as readonly string[]).includes(caseId)) {
+        throw new Error('This case is locked in Free Demo mode. Enroll to unlock all 33 cases.');
+      }
       const spec = SYNTHETIC_CASES.find((c) => c.id === caseId) || SYNTHETIC_CASES[0];
       const grade = gradeIcsrSubmission(spec, payload);
       const isFinalExam = Boolean(spec.isFinalExam);
@@ -342,7 +352,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       showSaved(submitForGrade ? `Graded (${grade.accuracyScore}%)` : 'Draft saved');
       return record;
     },
-    [uid, caseWorks, showSaved, touchActivity]
+    [uid, isLead, caseWorks, showSaved, touchActivity]
   );
 
   const saveLiterature = useCallback(
@@ -543,12 +553,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [assessment, caseWorks, literature, ops, trainerReview]);
 
-  const { unlockedWeek, weekProgress } = computeWeekUnlockStatus(
+  const { unlockedWeek: rawUnlockedWeek, weekProgress } = computeWeekUnlockStatus(
     caseWorks,
     SYNTHETIC_CASES,
     Boolean(isTrainer && trainerUnlockAll),
     profile?.unlockedWeekOverride
   );
+  const unlockedWeek = isLead ? 1 : rawUnlockedWeek;
   const unreadReminderCount = reminders.filter((r) => r.status === 'unread').length;
   const totalLitCount = LITERATURE_ABSTRACTS.length;
   const screenedLitCount = LITERATURE_ABSTRACTS.filter(
@@ -556,21 +567,62 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   ).length;
   const adminBypass = Boolean(isTrainer && trainerUnlockAll);
   const week6Passed = Boolean(weekProgress[6]?.satisfied);
-  const isProject2Unlocked = adminBypass || week6Passed;
-  const isProject3Unlocked = adminBypass || (isProject2Unlocked && screenedLitCount >= totalLitCount);
-  const project2LockReason =
-    'Pass Week 6 in your 12-Week Task (ICSR Case Processing — 2 of 3 cases at 60%+ accuracy) to unlock Project 1.';
-  const project3LockReason = !isProject2Unlocked
+  const isProject2Unlocked = !isLead && (adminBypass || week6Passed);
+  const isProject3Unlocked = !isLead && (adminBypass || (isProject2Unlocked && screenedLitCount >= totalLitCount));
+  const project2LockReason = isLead
+    ? 'Project 1 (12 Medical Articles) is locked in Free Demo mode. Enroll as a Student to unlock full access.'
+    : 'Pass Week 6 in your 12-Week Task (ICSR Case Processing — 2 of 3 cases at 60%+ accuracy) to unlock Project 1.';
+  const project3LockReason = isLead
+    ? 'Project 2 (PV Ops & Quality Desk) is locked in Free Demo mode. Enroll as a Student to unlock full access.'
+    : !isProject2Unlocked
     ? 'Complete Week 6 of the 12-Week Task and screen all 12 short medical articles in Project 1 to unlock Project 2.'
     : `Screen all ${totalLitCount} short medical articles in Project 1 (${screenedLitCount}/${totalLitCount} done) to unlock Project 2.`;
 
+  const isDemoCase = useCallback(
+    (caseId: string) => (DEMO_CASE_IDS as readonly string[]).includes(caseId),
+    []
+  );
+
+  const demoGradedRecords = DEMO_CASE_IDS.map((id) => caseWorks[id]).filter(
+    (rec): rec is CaseWorkRecord => Boolean(rec && rec.status === 'graded')
+  );
+  const demoCompletedCount = demoGradedRecords.length;
+  const demoTotalCount = DEMO_CASE_IDS.length;
+  const demoAvgScore =
+    demoCompletedCount > 0
+      ? Math.round(
+          demoGradedRecords.reduce((acc, rec) => acc + rec.accuracyScore, 0) / demoCompletedCount
+        )
+      : null;
+  const isDemoComplete = demoCompletedCount >= demoTotalCount;
+
   const isWeekUnlocked = useCallback(
-    (weekNumber: number) => Boolean(weekProgress[weekNumber]?.unlocked ?? weekNumber <= unlockedWeek),
-    [weekProgress, unlockedWeek]
+    (weekNumber: number) => {
+      if (isLead) return weekNumber === 1;
+      return Boolean(weekProgress[weekNumber]?.unlocked ?? weekNumber <= unlockedWeek);
+    },
+    [isLead, weekProgress, unlockedWeek]
+  );
+
+  const isCaseUnlocked = useCallback(
+    (caseId: string) => {
+      if (isLead) return (DEMO_CASE_IDS as readonly string[]).includes(caseId);
+      const spec = SYNTHETIC_CASES.find((c) => c.id === caseId);
+      return spec ? isWeekUnlocked(spec.weekNumber) : false;
+    },
+    [isLead, isWeekUnlocked]
   );
 
   const getNextUnlockedCaseId = useCallback(
     (afterCaseId?: string) => {
+      if (isLead) {
+        const nextDemo = DEMO_CASE_IDS.find(
+          (id) => id !== afterCaseId && caseWorks[id]?.status !== 'graded'
+        );
+        if (nextDemo) return nextDemo;
+        const anyUnfinished = DEMO_CASE_IDS.find((id) => caseWorks[id]?.status !== 'graded');
+        return anyUnfinished || DEMO_CASE_IDS[0];
+      }
       const unlockedCases = SYNTHETIC_CASES.filter((c) => isWeekUnlocked(c.weekNumber));
       if (unlockedCases.length === 0) return SYNTHETIC_CASES[0].id;
 
@@ -612,7 +664,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       );
       return nextUnpassed ? nextUnpassed.id : unlockedCases[unlockedCases.length - 1].id;
     },
-    [unlockedWeek, caseWorks, isWeekUnlocked]
+    [isLead, unlockedWeek, caseWorks, isWeekUnlocked]
   );
 
   return (
@@ -640,6 +692,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         trainerUnlockAll,
         setTrainerUnlockAll,
         isWeekUnlocked,
+        isCaseUnlocked,
+        isDemoCase,
+        demoCompletedCount,
+        demoTotalCount,
+        demoAvgScore,
+        isDemoComplete,
         screenedLitCount,
         totalLitCount,
         isProject2Unlocked,

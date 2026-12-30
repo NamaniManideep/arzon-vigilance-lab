@@ -25,13 +25,17 @@ export function CaseLibrary({
   initialWeek?: number | 'all';
   onClearInitialWeek?: () => void;
 }) {
-  const { isTrainer } = useAuth();
+  const { isTrainer, isLead } = useAuth();
   const {
     caseWorks,
     unlockedWeek,
     weekProgress,
     minPassAccuracy,
     isWeekUnlocked,
+    isCaseUnlocked,
+    isDemoCase,
+    demoCompletedCount,
+    demoTotalCount,
     trainerUnlockAll,
     setTrainerUnlockAll,
     getNextUnlockedCaseId,
@@ -77,15 +81,15 @@ export function CaseLibrary({
 
   const totals = useMemo(() => {
     const total = SYNTHETIC_CASES.length;
-    const unlocked = SYNTHETIC_CASES.filter((c) => isWeekUnlocked(c.weekNumber)).length;
+    const unlocked = SYNTHETIC_CASES.filter((c) => isCaseUnlocked(c.id)).length;
     const graded = SYNTHETIC_CASES.filter((c) => caseWorks[c.id]?.status === 'graded').length;
     return { total, unlocked, graded };
-  }, [caseWorks, isWeekUnlocked]);
+  }, [caseWorks, isCaseUnlocked]);
 
   const filteredCases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return SYNTHETIC_CASES.filter((c) => {
-      const unlocked = isWeekUnlocked(c.weekNumber);
+      const unlocked = isCaseUnlocked(c.id);
       const cw = caseWorks[c.id];
       const isGraded = cw?.status === 'graded';
       const isDraft = cw?.status === 'draft';
@@ -105,7 +109,7 @@ export function CaseLibrary({
       }
       return true;
     });
-  }, [selectedWeek, specialtyFilter, channelFilter, statusFilter, searchQuery, caseWorks, isWeekUnlocked]);
+  }, [selectedWeek, specialtyFilter, channelFilter, statusFilter, searchQuery, caseWorks, isCaseUnlocked]);
 
   // Group filtered cases cleanly by week (with crisp visual divider lines between each week!)
   const groupedByWeek = useMemo(() => {
@@ -148,13 +152,23 @@ export function CaseLibrary({
         <div className="relative p-6 lg:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-mono text-[#34D399] mb-1.5">
-              12-Week Task <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Weeks 1–12 <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Active: Week {unlockedWeek}
+              {isLead
+                ? `Free Demo · ${demoTotalCount} of ${totals.total} Cases Unlocked`
+                : `12-Week Task · Weeks 1–12 · Active: Week ${unlockedWeek}`}
             </p>
             <h1 className="text-3xl font-semibold text-[#F3F6FA]">
               {totals.total} Pharmacovigilance Case Studies
             </h1>
             <p className="text-sm text-[#CBD5E1] mt-1.5 max-w-2xl">
-              Your current active week is highlighted in <strong className="text-[#34D399]">green</strong>. Click any week chip below to view its 3 cases, pick one to start, and pass <strong className="text-[#F3F6FA]">2 of 3 cases</strong> (≥{minPassAccuracy}%) to unlock the next week.
+              {isLead ? (
+                <>
+                  Try <strong className="text-[#34D399]">2 foundational Week 1 cases</strong> free with instant field-level grading. The remaining {totals.total - demoTotalCount} cases and Projects 1–2 unlock once our admissions team converts your account to an enrolled Student.
+                </>
+              ) : (
+                <>
+                  Your current active week is highlighted in <strong className="text-[#34D399]">green</strong>. Click any week chip below to view its 3 cases, pick one to start, and pass <strong className="text-[#F3F6FA]">2 of 3 cases</strong> (≥{minPassAccuracy}%) to unlock the next week.
+                </>
+              )}
             </p>
           </div>
 
@@ -179,7 +193,7 @@ export function CaseLibrary({
               className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
-              Resume W{nextCase.weekNumber}: {nextCase.id}
+              {isLead ? `Open Demo: ${nextCase.id}` : `Resume W${nextCase.weekNumber}: ${nextCase.id}`}
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -189,9 +203,10 @@ export function CaseLibrary({
       {/* Summary Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
         <div className="p-4 lg:p-5">
-          <p className="text-xs text-[#A3ADBC] mb-0.5">Current Active Week</p>
+          <p className="text-xs text-[#A3ADBC] mb-0.5">{isLead ? 'Access Tier' : 'Current Active Week'}</p>
           <p className="font-mono text-xl font-semibold text-[#34D399] tabular-nums">
-            Week {unlockedWeek} <span className="text-xs font-normal text-[#7A8597]">of 12</span>
+            {isLead ? 'Free Demo' : `Week ${unlockedWeek}`}{' '}
+            {!isLead && <span className="text-xs font-normal text-[#7A8597]">of 12</span>}
           </p>
         </div>
         <div className="p-4 lg:p-5">
@@ -201,19 +216,26 @@ export function CaseLibrary({
           </p>
         </div>
         <div className="p-4 lg:p-5">
-          <p className="text-xs text-[#A3ADBC] mb-0.5">Graded Cases</p>
+          <p className="text-xs text-[#A3ADBC] mb-0.5">{isLead ? 'Demo Cases Graded' : 'Graded Cases'}</p>
           <p className="font-mono text-xl font-semibold text-[#F3F6FA] tabular-nums">
-            {totals.graded} <span className="text-xs font-normal text-[#7A8597]">completed</span>
+            {isLead ? `${demoCompletedCount} / ${demoTotalCount}` : totals.graded}{' '}
+            <span className="text-xs font-normal text-[#7A8597]">completed</span>
           </p>
         </div>
         <div className="p-4 lg:p-5">
-          <p className="text-xs text-[#A3ADBC] mb-0.5">Active Week Goal</p>
+          <p className="text-xs text-[#A3ADBC] mb-0.5">{isLead ? 'Full Program' : 'Active Week Goal'}</p>
           <p className="font-mono text-xl font-semibold text-[#34D399] tabular-nums">
-            {weekProgress[unlockedWeek]
+            {isLead
+              ? `${totals.total - demoTotalCount} Locked`
+              : weekProgress[unlockedWeek]
               ? `${Math.min(weekProgress[unlockedWeek].passed, weekProgress[unlockedWeek].required)} / ${weekProgress[unlockedWeek].required}`
               : '0 / 2'}{' '}
             <span className="text-xs font-normal text-[#7A8597]">
-              {unlockedWeek < 12 ? `to unlock W${unlockedWeek + 1}` : 'Final Exam'}
+              {isLead
+                ? 'Enroll to unlock'
+                : unlockedWeek < 12
+                ? `to unlock W${unlockedWeek + 1}`
+                : 'Final Exam'}
             </span>
           </p>
         </div>
@@ -317,7 +339,13 @@ export function CaseLibrary({
                       : 'text-[#475569]'
                   }`}
                 >
-                  {w.isActiveCurrent ? `Now · ${w.passed}/${w.required}` : `${w.passed}/${w.required} req`}
+                  {isLead
+                    ? w.week === 1
+                      ? `Demo · ${demoCompletedCount}/${demoTotalCount}`
+                      : 'Enroll'
+                    : w.isActiveCurrent
+                    ? `Now · ${w.passed}/${w.required}`
+                    : `${w.passed}/${w.required} req`}
                 </p>
               </button>
             );
@@ -471,13 +499,14 @@ export function CaseLibrary({
 
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                   {weekCases.map((c, idx) => {
-                    const unlocked = isWeekUnlocked(c.weekNumber);
+                    const unlocked = isCaseUnlocked(c.id);
+                    const demoOpen = isLead && isDemoCase(c.id);
                     const cw = caseWorks[c.id];
                     const isGraded = cw?.status === 'graded';
                     const casePassed = isGraded && (cw?.accuracyScore ?? 0) >= minPassAccuracy;
                     const isDraft = cw?.status === 'draft';
                     const isExam = Boolean(c.isFinalExam);
-                    const isOptionalBonus = unlocked && !casePassed && Boolean(isPassed);
+                    const isOptionalBonus = !isLead && unlocked && !casePassed && Boolean(isPassed);
 
                     return (
                       <article
@@ -528,11 +557,17 @@ export function CaseLibrary({
                               }`}
                             >
                               {!unlocked
-                                ? 'Locked'
+                                ? isLead
+                                  ? 'Enroll to Unlock'
+                                  : 'Locked'
                                 : casePassed
                                 ? `Passed · ${cw.accuracyScore}%`
                                 : isGraded
                                 ? `Retry · ${cw.accuracyScore}%`
+                                : demoOpen
+                                ? isDraft
+                                  ? 'Free Demo · Draft'
+                                  : 'Free Demo'
                                 : isOptionalBonus
                                 ? 'Optional Bonus'
                                 : isDraft
@@ -597,6 +632,15 @@ export function CaseLibrary({
                                 ? 'Practice Bonus'
                                 : 'Start Case'}
                               <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          ) : isLead ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenCase(c.id)}
+                              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1E232B] text-[#CBD5E1] border border-white/[0.1] hover:border-[#38BDF8]/40 hover:text-[#F3F6FA] cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Lock className="w-3.5 h-3.5 text-[#FBBF24]" />
+                              Enroll to Unlock
                             </button>
                           ) : (
                             <button

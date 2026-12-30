@@ -65,6 +65,7 @@ export function AuthAccessModal({ open, initialPortal, onClose }: AuthAccessModa
   if (!open) return null;
 
   const isAdminPortal = portal === 'admin';
+  const isLeadPortal = portal === 'lead';
   const isWorking = busy || signingIn;
 
   const handleGoogle = async () => {
@@ -168,7 +169,11 @@ export function AuthAccessModal({ open, initialPortal, onClose }: AuthAccessModa
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#38BDF8] inline-flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 shrink-0" />
-            {isAdminPortal ? 'Admin Portal (incl. Trainer & Mentor)' : 'Student Portal'}
+            {isAdminPortal
+              ? 'Admin Portal (incl. Trainer & Mentor)'
+              : isLeadPortal
+              ? 'Free Demo Preview (Lead Access)'
+              : 'Student Portal (Enrolled Learners)'}
           </p>
           <h2 id="auth-modal-title" className="text-xl font-bold text-[#F3F6FA] tracking-tight">
             {mode === 'reset'
@@ -176,16 +181,32 @@ export function AuthAccessModal({ open, initialPortal, onClose }: AuthAccessModa
               : mode === 'signup'
               ? isAdminPortal
                 ? 'Create an Admin account'
+                : isLeadPortal
+                ? 'Start your Free Demo'
                 : 'Create your Student account'
               : isAdminPortal
               ? 'Sign in as Admin'
+              : isLeadPortal
+              ? 'Sign in to Free Demo'
               : 'Sign in as Student'}
           </h2>
           <p className="text-xs text-[#A3ADBC] leading-relaxed">
             {mode === 'reset'
               ? 'Enter your account email and we will send a secure password reset link.'
-              : 'Each account is permanently locked to either Student or Admin once created.'}
+              : isLeadPortal
+              ? 'Preview the real ICSR Workbench with 2 Week 1 safety cases — no access pass or payment needed. Remaining cases and projects unlock once you enroll.'
+              : 'Each account is locked to its chosen category once created (Admins can upgrade Leads to Students).'}
           </p>
+          {mode !== 'reset' && !isAdminPortal && !isLeadPortal && (
+            <p className="text-[11px] text-[#7DD3FC] bg-[#38BDF8]/10 border border-[#38BDF8]/25 rounded-lg px-3 py-2 leading-relaxed">
+              Invite-only enrollment: new students need a one-time personal access pass (<span className="font-mono">ARZ-XXXX-XXXX</span>) from their Arzon Global coordinator plus Admin approval.
+            </p>
+          )}
+          {mode !== 'reset' && isLeadPortal && (
+            <p className="text-[11px] text-[#A7F3D0] bg-[#10B981]/10 border border-[#34D399]/30 rounded-lg px-3 py-2 leading-relaxed">
+              Instant access to 2 foundational Week 1 case studies. No access pass required — all demo work carries over if you enroll later.
+            </p>
+          )}
         </div>
 
         {mode !== 'reset' && (
@@ -397,19 +418,49 @@ export function AuthAccessModal({ open, initialPortal, onClose }: AuthAccessModa
         )}
 
         {mode !== 'reset' && (
-          <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-[#94A3B8]">
-            <span>{isAdminPortal ? 'Looking for Student portal?' : 'Are you an Admin or Trainer?'}</span>
-            <button
-              type="button"
-              disabled={isWorking}
-              onClick={() => {
-                setPortal(isAdminPortal ? 'student' : 'admin');
-                setError('');
-              }}
-              className="font-semibold text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer whitespace-nowrap"
-            >
-              Switch to {isAdminPortal ? 'Student' : 'Admin'}
-            </button>
+          <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
+            <span>Switch portal:</span>
+            <div className="flex items-center gap-3">
+              {!isLeadPortal && (
+                <button
+                  type="button"
+                  disabled={isWorking}
+                  onClick={() => {
+                    setPortal('lead');
+                    setError('');
+                  }}
+                  className="font-semibold text-[#34D399] hover:text-[#6EE7B7] cursor-pointer whitespace-nowrap"
+                >
+                  Free Demo
+                </button>
+              )}
+              {portal !== 'student' && (
+                <button
+                  type="button"
+                  disabled={isWorking}
+                  onClick={() => {
+                    setPortal('student');
+                    setError('');
+                  }}
+                  className="font-semibold text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer whitespace-nowrap"
+                >
+                  Student
+                </button>
+              )}
+              {!isAdminPortal && (
+                <button
+                  type="button"
+                  disabled={isWorking}
+                  onClick={() => {
+                    setPortal('admin');
+                    setError('');
+                  }}
+                  className="font-semibold text-[#CBD5E1] hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  Admin
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

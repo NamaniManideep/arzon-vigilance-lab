@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { TerminologyLookupWidget } from './TerminologyLookupWidget';
+import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { SYNTHETIC_CASES } from '../data/cases';
 import { NARANJO_QUESTIONS, PROJECT_DELIVERABLES } from '../data/curriculum';
@@ -81,12 +82,25 @@ export function IcsrWorkbench({
   onSelectCase: (id: string) => void;
   onOpenLibrary?: () => void;
 }) {
-  const { caseWorks, saveCaseWork, isWeekUnlocked, unlockedWeek, weekProgress, minPassAccuracy, getNextUnlockedCaseId } = useWorkspace();
+  const { isLead } = useAuth();
+  const {
+    caseWorks,
+    saveCaseWork,
+    isWeekUnlocked,
+    isCaseUnlocked,
+    demoCompletedCount,
+    demoTotalCount,
+    isDemoComplete,
+    unlockedWeek,
+    weekProgress,
+    minPassAccuracy,
+    getNextUnlockedCaseId,
+  } = useWorkspace();
   const activeCase = useMemo(
     () => SYNTHETIC_CASES.find((c) => c.id === selectedCaseId) || SYNTHETIC_CASES[0],
     [selectedCaseId]
   );
-  const activeUnlocked = isWeekUnlocked(activeCase.weekNumber);
+  const activeUnlocked = isCaseUnlocked(activeCase.id);
   const nextCaseId = getNextUnlockedCaseId(activeCase.id);
   const activeWeekInfo = weekProgress[unlockedWeek];
   const currentCaseWeekInfo = weekProgress[activeCase.weekNumber];
@@ -208,13 +222,17 @@ export function IcsrWorkbench({
               const wkCases = SYNTHETIC_CASES.filter((c) => c.weekNumber === wk);
               if (wkCases.length === 0) return null;
               return (
-                <optgroup key={wk} label={`Week ${wk} (${wkUnlocked ? 'Unlocked' : 'Locked'})`}>
+                <optgroup
+                  key={wk}
+                  label={`Week ${wk} (${isLead ? (wk === 1 ? 'Demo: 2 Open' : 'Locked · Enroll') : wkUnlocked ? 'Unlocked' : 'Locked'})`}
+                >
                   {wkCases.map((c) => {
                     const cw = caseWorks[c.id];
+                    const caseOpen = isCaseUnlocked(c.id);
                     const suffix = cw?.status === 'graded' ? ` — Graded ${cw.accuracyScore}%` : cw ? ' — Draft' : '';
                     return (
-                      <option key={c.id} value={c.id} disabled={!wkUnlocked}>
-                        {wkUnlocked ? '' : '[Locked] '}{c.id} · {c.difficulty} · {c.title}{suffix}
+                      <option key={c.id} value={c.id} disabled={!caseOpen}>
+                        {caseOpen ? (isLead ? '[Demo] ' : '') : '[Locked] '}{c.id} · {c.difficulty} · {c.title}{suffix}
                       </option>
                     );
                   })}
@@ -1179,20 +1197,51 @@ export function IcsrWorkbench({
                       </div>
                     </div>
 
-                    {currentCaseWeekInfo?.satisfied && activeCase.weekNumber < 12 && (
+                    {isLead ? (
                       <div className="bg-[#10B981]/10 border border-[#34D399]/35 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                        <p className="text-[#A7F3D0]">
-                          <strong>Week {activeCase.weekNumber} requirement met ({currentCaseWeekInfo.passed}/{currentCaseWeekInfo.required} passed).</strong>{' '}
-                          Week {activeCase.weekNumber + 1} is now unlocked! Any remaining case in Week {activeCase.weekNumber} is optional bonus mastery.
+                        <p className="text-[#A7F3D0] leading-relaxed">
+                          <strong>Demo Progress: {demoCompletedCount}/{demoTotalCount} cases graded.</strong>{' '}
+                          {isDemoComplete
+                            ? 'You completed both free demo cases! Contact our admissions team with your registered email to convert your account to a full Student and unlock the remaining 31 cases and Projects 1–2.'
+                            : 'Complete the second free demo case to finish your preview. All demo grades carry straight into Week 1 once you enroll.'}
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => onSelectCase(nextCaseId)}
-                          className="btn-tactile px-3 py-1.5 font-semibold text-[#08111A] bg-[#34D399] rounded-md hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          Continue ({nextCaseId}) →
-                        </button>
+                        {!isDemoComplete && nextCaseId !== activeCase.id ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectCase(nextCaseId)}
+                            className="btn-tactile px-3 py-1.5 font-semibold text-[#08111A] bg-[#34D399] rounded-md hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Next Demo ({nextCaseId}) →
+                          </button>
+                        ) : (
+                          onOpenLibrary && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectCase('PV-CASE-111')}
+                              className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold text-[#08111A] bg-[#38BDF8] rounded-md hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Lock className="w-3 h-3" />
+                              Unlock Full Program
+                            </button>
+                          )
+                        )}
                       </div>
+                    ) : (
+                      currentCaseWeekInfo?.satisfied && activeCase.weekNumber < 12 && (
+                        <div className="bg-[#10B981]/10 border border-[#34D399]/35 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                          <p className="text-[#A7F3D0]">
+                            <strong>Week {activeCase.weekNumber} requirement met ({currentCaseWeekInfo.passed}/{currentCaseWeekInfo.required} passed).</strong>{' '}
+                            Week {activeCase.weekNumber + 1} is now unlocked! Any remaining case in Week {activeCase.weekNumber} is optional bonus mastery.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => onSelectCase(nextCaseId)}
+                            className="btn-tactile px-3 py-1.5 font-semibold text-[#08111A] bg-[#34D399] rounded-md hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Continue ({nextCaseId}) →
+                          </button>
+                        </div>
+                      )
                     )}
 
                     <div className="overflow-x-auto border border-[#2A303B] bg-[#0F1114] rounded-lg">

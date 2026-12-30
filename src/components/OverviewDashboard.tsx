@@ -39,7 +39,7 @@ export function OverviewDashboard({
   onOpenCase: (caseId: string) => void;
   onOpenWeek: (week: number | 'all') => void;
 }) {
-  const { profile } = useAuth();
+  const { profile, isLead } = useAuth();
   const {
     caseWorks,
     literature,
@@ -58,6 +58,10 @@ export function OverviewDashboard({
     isProject3Unlocked,
     getNextUnlockedCaseId,
     computeWeightedProgress,
+    demoCompletedCount,
+    demoTotalCount,
+    demoAvgScore,
+    isDemoComplete,
   } = useWorkspace();
   const [guideHidden, setGuideHidden] = useState<boolean>(() => {
     try {
@@ -117,53 +121,65 @@ export function OverviewDashboard({
   }> = [
     {
       num: 1,
-      label: 'Step 01 · Learn It',
-      title: '12-Week Task: Safety Cases',
-      detail: p1AllDone
+      label: isLead ? 'Free Demo · Step 01' : 'Step 01 · Learn It',
+      title: isLead ? '2 Free Demo Safety Cases' : '12-Week Task: Safety Cases',
+      detail: isLead
+        ? `${demoCompletedCount}/${demoTotalCount} demo cases graded · Week 1 preview`
+        : p1AllDone
         ? 'Weeks 1–11 complete'
         : `Week ${Math.min(unlockedWeek, 11)} active · Pass Wk 6 to unlock P1`,
-      done: p1AllDone,
+      done: isLead ? isDemoComplete : p1AllDone,
       locked: false,
-      action: () => onOpenWeek(unlockedWeek),
-      cta: `Open ICSR Workbench (Wk ${unlockedWeek})`,
+      action: () => (isLead ? onOpenCase(nextCaseId) : onOpenWeek(unlockedWeek)),
+      cta: isLead
+        ? isDemoComplete
+          ? 'Review Demo Case'
+          : 'Open Demo Case'
+        : `Open ICSR Workbench (Wk ${unlockedWeek})`,
     },
     {
       num: 2,
       label: 'Step 02 · Do It',
       title: `Project 1: ${totalLitCount} Articles`,
-      detail: isProject2Unlocked
+      detail: isLead
+        ? 'Locked · Enroll to unlock'
+        : isProject2Unlocked
         ? `${screenedLitCount}/${totalLitCount} medical articles screened`
         : 'Locked · Pass 12-Week Task Wk 6',
-      done: litDone,
-      locked: !isProject2Unlocked,
-      action: () => onNavigate(isProject2Unlocked ? 'literature' : 'library'),
-      cta: isProject2Unlocked ? 'Continue Screening' : 'Go to Week 1–6 Cases',
+      done: !isLead && litDone,
+      locked: isLead || !isProject2Unlocked,
+      action: () => onNavigate(isLead ? 'literature' : isProject2Unlocked ? 'literature' : 'library'),
+      cta: isLead ? 'Enroll to Unlock' : isProject2Unlocked ? 'Continue Screening' : 'Go to Week 1–6 Cases',
     },
     {
       num: 3,
       label: 'Step 03 · Quality Desk',
       title: 'Project 2: Ops & Quality',
-      detail: isProject3Unlocked
+      detail: isLead
+        ? 'Locked · Enroll to unlock'
+        : isProject3Unlocked
         ? `${openQcCount} open QC · ${ops.capas.length} CAPA`
         : `Locked · Finish ${totalLitCount}/${totalLitCount} articles`,
-      done: opsDone,
-      locked: !isProject3Unlocked,
-      action: () => onNavigate(isProject3Unlocked ? 'ops' : isProject2Unlocked ? 'literature' : 'library'),
-      cta: isProject3Unlocked ? 'Open Quality Desk' : 'Complete Project 1 First',
+      done: !isLead && opsDone,
+      locked: isLead || !isProject3Unlocked,
+      action: () => onNavigate(isLead ? 'ops' : isProject3Unlocked ? 'ops' : isProject2Unlocked ? 'literature' : 'library'),
+      cta: isLead ? 'Enroll to Unlock' : isProject3Unlocked ? 'Open Quality Desk' : 'Complete Project 1 First',
     },
     {
       num: 4,
       label: 'Step 04 · Prove It',
       title: 'Final Exam & Viva',
-      detail: vivaDone
+      detail: isLead
+        ? 'Locked · Enroll to unlock'
+        : vivaDone
         ? 'Verified complete'
         : examDone
         ? 'Ready for Mentor Viva'
         : '360-Q timed exam + Final Case',
-      done: examDone && vivaDone,
-      locked: false,
+      done: !isLead && examDone && vivaDone,
+      locked: isLead,
       action: () => onNavigate('assessment'),
-      cta: 'Open Exam & Passport',
+      cta: isLead ? 'Enroll to Unlock' : 'Open Exam & Passport',
     },
   ];
 
@@ -231,13 +247,15 @@ export function OverviewDashboard({
         <div className="relative p-6 lg:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
           <div>
             <p className="text-xs font-medium text-[#CBD5E1] mb-1.5">
-              {profile?.degree} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> {profile?.cohort} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Target: {profile?.targetRole}
+              {isLead ? 'Free Demo Access' : profile?.degree} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> {profile?.cohort} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Target: {profile?.targetRole}
             </p>
             <h1 className="text-3xl lg:text-[2.35rem] font-semibold text-[#F3F6FA]">
-              Welcome back, <span className="text-[#38BDF8]">{profile?.fullName?.split(' ')[0] || 'Learner'}</span>
+              Welcome{isLead ? '' : ' back'}, <span className="text-[#38BDF8]">{profile?.fullName?.split(' ')[0] || 'Learner'}</span>
             </h1>
             <p className="text-xs text-[#A3ADBC] mt-2 max-w-lg">
-              Resume your active week&apos;s simulated safety cases, take the shuffled 360-question timed exam, or log QC quality actions.
+              {isLead
+                ? 'Try 2 real Week 1 pharmacovigilance safety cases with instant field-level grading before enrolling for the full 12-week program.'
+                : "Resume your active week's simulated safety cases, take the shuffled 360-question timed exam, or log QC quality actions."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto shrink-0">
@@ -247,19 +265,59 @@ export function OverviewDashboard({
               className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#F3F6FA] bg-[#16191F]/90 border border-white/15 rounded-lg hover:border-[#38BDF8]/50 hover:bg-[#1E232B] cursor-pointer whitespace-nowrap shrink-0"
             >
               <FolderOpen className="w-4 h-4 text-[#38BDF8]" />
-              Open ICSR Workbench
+              {isLead ? 'View Demo Cases' : 'Open ICSR Workbench'}
             </button>
             <button
               type="button"
-              onClick={() => onOpenWeek(unlockedWeek)}
+              onClick={() => (isLead ? onOpenCase(nextCaseId) : onOpenWeek(unlockedWeek))}
               className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
             >
-              Resume Week {unlockedWeek}
+              {isLead ? (isDemoComplete ? 'Review Demo Case' : 'Start Demo Case') : `Resume Week ${unlockedWeek}`}
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       </section>
+
+      {/* Free Demo Mode Banner for Leads */}
+      {isLead && (
+        <section className="bg-[#10B981]/10 border border-[#34D399]/40 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[11px] font-mono font-semibold text-[#34D399] uppercase tracking-wider">
+              Free Demo Mode · {demoCompletedCount}/{demoTotalCount} Demo Cases Graded
+              {demoAvgScore !== null ? ` · Avg ${demoAvgScore}%` : ''}
+            </p>
+            <h2 className="text-base font-semibold text-[#F3F6FA]">
+              {isDemoComplete
+                ? 'Great work! You completed both free demo cases.'
+                : 'Preview our real 8-tab pharmacovigilance workbench'}
+            </h2>
+            <p className="text-xs text-[#CBD5E1] max-w-2xl leading-relaxed">
+              {isDemoComplete
+                ? 'Your demo scores are saved. Enroll with our admissions team to unlock the remaining 31 safety cases, Project 1 (12 Literature Articles), Project 2 (Ops & Quality Desk), and the 360-Q Final Exam.'
+                : 'Complete the 2 unlocked Week 1 foundational cases to experience our exact workflow and instant grading. Weeks 2–12 and both practical projects stay locked until your account is converted to an enrolled Student.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenCase(nextCaseId)}
+              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
+            >
+              {isDemoComplete ? 'Review Demo Cases' : `Open ${nextCaseId}`}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('assessment')}
+              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#0F1114] border border-[#38BDF8]/40 rounded-lg hover:bg-[#38BDF8]/10 cursor-pointer whitespace-nowrap"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#38BDF8]" />
+              Unlock Full Program
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Unread Reminders Banner from Trainer / Org Admin */}
       {unreadReminders.length > 0 && (
@@ -564,11 +622,11 @@ export function OverviewDashboard({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {[
               {
-                tag: '12-Week Task · 35% Weight',
+                tag: isLead ? 'Free Demo · 2 of 33 Cases' : '12-Week Task · 35% Weight',
                 title: 'ICSR (Individual Case Safety Report) Workbench',
                 desc: `Process ${SYNTHETIC_CASES.length} synthetic cases across Weeks 1–12 covering India PvPI, CIOMS-I, trial SAEs, duplicates, invalid reports, pregnancy, and medication errors.`,
-                meta: `${gradedPracticeCount} graded · Week ${unlockedWeek} active`,
-                cta: 'Open ICSR Workbench',
+                meta: isLead ? `${demoCompletedCount}/${demoTotalCount} demo cases graded` : `${gradedPracticeCount} graded · Week ${unlockedWeek} active`,
+                cta: isLead ? 'Open Demo Cases' : 'Open ICSR Workbench',
                 view: 'library' as AppView,
                 locked: false,
                 graphic: <Task12WeekGraphic compact />,
@@ -577,20 +635,20 @@ export function OverviewDashboard({
                 tag: 'Project 01 · 15% Weight',
                 title: 'LIT (Literature — Medical Article Screening)',
                 desc: `Scan ${totalLitCount} short published medical journal summaries, record include / exclude / escalate decisions, and promote valid side-effect reports.`,
-                meta: isProject2Unlocked ? `${screenedLitCount} of ${totalLitCount} articles screened` : 'Locked · Pass Week 6 Task',
-                cta: isProject2Unlocked ? 'Open Literature Desk' : 'Finish Week 6 First',
-                view: (isProject2Unlocked ? 'literature' : 'library') as AppView,
-                locked: !isProject2Unlocked,
+                meta: isLead ? 'Locked · Enroll to unlock' : isProject2Unlocked ? `${screenedLitCount} of ${totalLitCount} articles screened` : 'Locked · Pass Week 6 Task',
+                cta: isLead ? 'Enroll to Unlock' : isProject2Unlocked ? 'Open Literature Desk' : 'Finish Week 6 First',
+                view: (isLead ? 'literature' : isProject2Unlocked ? 'literature' : 'library') as AppView,
+                locked: isLead || !isProject2Unlocked,
                 graphic: <Project1LitGraphic compact />,
               },
               {
                 tag: 'Project 02 · 20% Weight',
                 title: 'PV Ops & Quality (CAPA, SLA & QC Desk)',
                 desc: 'Track SLA (reporting deadline) clocks, Attempt 1–3 queries, source-to-DB reconciliation, QC (Quality Check) errors, and CAPA (Corrective & Preventive Action) plans.',
-                meta: isProject3Unlocked ? `${ops.capas.length} CAPA · ${openQcCount} open QC` : `Locked · Finish P1 (${screenedLitCount}/${totalLitCount})`,
-                cta: isProject3Unlocked ? 'Open Ops Desk' : isProject2Unlocked ? 'Finish P1 First' : 'Finish Week 6 First',
-                view: (isProject3Unlocked ? 'ops' : isProject2Unlocked ? 'literature' : 'library') as AppView,
-                locked: !isProject3Unlocked,
+                meta: isLead ? 'Locked · Enroll to unlock' : isProject3Unlocked ? `${ops.capas.length} CAPA · ${openQcCount} open QC` : `Locked · Finish P1 (${screenedLitCount}/${totalLitCount})`,
+                cta: isLead ? 'Enroll to Unlock' : isProject3Unlocked ? 'Open Ops Desk' : isProject2Unlocked ? 'Finish P1 First' : 'Finish Week 6 First',
+                view: (isLead ? 'ops' : isProject3Unlocked ? 'ops' : isProject2Unlocked ? 'literature' : 'library') as AppView,
+                locked: isLead || !isProject3Unlocked,
                 graphic: <Project2OpsGraphic compact />,
               },
             ].map((proj) => (
@@ -717,7 +775,7 @@ export function OverviewDashboard({
               <h2 className="text-xl font-semibold text-[#F3F6FA]">12-Week Learning Journey</h2>
               <p className="text-xs text-[#7A8597]">Click any stage to open the matching practical workbench</p>
             </div>
-            {week12Unlocked ? (
+            {week12Unlocked && !isLead ? (
               <button
                 type="button"
                 onClick={() => onOpenCase('PV-FINAL-EXAM')}
@@ -728,7 +786,7 @@ export function OverviewDashboard({
             ) : (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7A8597] whitespace-nowrap">
                 <Lock className="w-3.5 h-3.5" />
-                Final Exam unlocks after Week 11
+                {isLead ? 'Final Exam unlocks after enrollment' : 'Final Exam unlocks after Week 11'}
               </span>
             )}
           </div>

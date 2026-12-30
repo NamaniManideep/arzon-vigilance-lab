@@ -1,8 +1,9 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { CheckCircle2, Clock, LogOut, MailCheck, RefreshCw, ShieldAlert } from 'lucide-react';
 import { AppShell } from './components/AppShell';
 import { ArzonBrandLockup } from './components/ArzonBrand';
 import { AuthOnboarding } from './components/AuthOnboarding';
+import { DemoLockScreen } from './components/DemoLockScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -53,12 +54,13 @@ function AppContent() {
     needsEmailVerification,
     isPendingApproval,
     isRejected,
+    isLead,
     resendVerificationEmail,
     checkEmailVerification,
     refreshProfile,
     signOut,
   } = useAuth();
-  const { loading } = useWorkspace();
+  const { loading, isCaseUnlocked } = useWorkspace();
   const initialRoute = parseHashRoute();
   const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
   const [selectedCaseId, setSelectedCaseId] = useState<string>(
@@ -108,7 +110,12 @@ function AppContent() {
 
   // Mandatory Email Verification Gate for Email/Password accounts BEFORE onboarding & approval
   if (firebaseUser && needsEmailVerification) {
-    const portalLabel = selectedPortal === 'admin' ? 'Admin' : 'Student';
+    const portalLabel =
+      selectedPortal === 'admin'
+        ? 'Admin'
+        : selectedPortal === 'lead'
+        ? 'Free Demo (Lead)'
+        : 'Student';
     return (
       <div className="min-h-screen bg-[#0F1114] text-[#F3F6FA] flex items-center justify-center p-6">
         <div className="max-w-lg w-full bg-[#16191F] border border-[#2A303B] rounded-2xl p-8 space-y-6 text-center">
@@ -320,17 +327,45 @@ function AppContent() {
               onClearInitialWeek={() => setLibraryFocusWeek('all')}
             />
           ) : activeView === 'icsr' ? (
-            <IcsrWorkbench
-              selectedCaseId={selectedCaseId}
-              onSelectCase={setSelectedCaseId}
-              onOpenLibrary={() => setActiveView('library')}
-            />
+            isLead && !isCaseUnlocked(selectedCaseId) ? (
+              <DemoLockScreen
+                featureName={`Case ${selectedCaseId}`}
+                onOpenDemoCase={handleOpenCase}
+              />
+            ) : (
+              <IcsrWorkbench
+                selectedCaseId={selectedCaseId}
+                onSelectCase={setSelectedCaseId}
+                onOpenLibrary={() => setActiveView('library')}
+              />
+            )
           ) : activeView === 'literature' ? (
-            <LiteratureDesk onOpenCase={handleOpenCase} onNavigate={setActiveView} />
+            isLead ? (
+              <DemoLockScreen
+                featureName="Project 1 · Literature Desk"
+                onOpenDemoCase={handleOpenCase}
+              />
+            ) : (
+              <LiteratureDesk onOpenCase={handleOpenCase} onNavigate={setActiveView} />
+            )
           ) : activeView === 'ops' ? (
-            <OpsQualityDesk onNavigate={setActiveView} />
+            isLead ? (
+              <DemoLockScreen
+                featureName="Project 2 · PV Ops & Quality Desk"
+                onOpenDemoCase={handleOpenCase}
+              />
+            ) : (
+              <OpsQualityDesk onNavigate={setActiveView} />
+            )
           ) : activeView === 'assessment' ? (
-            <AssessmentHub onOpenCase={handleOpenCase} />
+            isLead ? (
+              <DemoLockScreen
+                featureName="Timed Exam, Signal Lab & Transcript"
+                onOpenDemoCase={handleOpenCase}
+              />
+            ) : (
+              <AssessmentHub onOpenCase={handleOpenCase} />
+            )
           ) : activeView === 'guide' ? (
             <PlatformGuide onNavigate={setActiveView} />
           ) : (

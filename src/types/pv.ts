@@ -1,7 +1,10 @@
 export type DegreeType = 'B.Pharm' | 'M.Pharm' | 'Pharm.D' | 'Life Sciences';
-export type UserRole = 'student' | 'admin';
+export type UserRole = 'lead' | 'student' | 'admin';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 export type RecommendationTag = 'none' | 'placement_ready' | 'priority_followup' | 'mentor_review';
+
+export const DEMO_CASE_IDS = ['PV-CASE-101', 'PV-CASE-106'] as const;
+export type DemoCaseId = (typeof DEMO_CASE_IDS)[number];
 
 export interface UserProfile {
   uid: string;
@@ -21,12 +24,29 @@ export interface UserProfile {
   cohort: string;
   targetRole: string;
   onboardingComplete: boolean;
+  accessCode?: string;
   createdAtIso?: string;
   updatedAtIso?: string;
   lastActiveAtIso?: string;
   unlockedWeekOverride?: number;
   recommendationTag?: RecommendationTag;
   leadershipNote?: string;
+}
+
+export type StudentInviteStatus = 'active' | 'redeemed' | 'revoked';
+
+export interface StudentInviteRecord {
+  code: string;
+  boundEmail?: string;
+  studentName?: string;
+  cohort?: string;
+  status: StudentInviteStatus;
+  createdByUid: string;
+  createdByName: string;
+  redeemedByUid?: string;
+  redeemedByEmail?: string;
+  createdAtIso?: string;
+  redeemedAtIso?: string;
 }
 
 export interface ReminderRecord {

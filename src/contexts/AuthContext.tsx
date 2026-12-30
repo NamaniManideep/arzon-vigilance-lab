@@ -10,7 +10,8 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { INVITE_CODE_REGEX } from '../lib/adminOps';
 import {
   auth,
   db,
@@ -35,6 +36,7 @@ interface AuthContextValue {
   isSuperAdmin: boolean;
   isOrgAdmin: boolean;
   isTrainer: boolean;
+  isLead: boolean;
   isApproved: boolean;
   isPendingApproval: boolean;
   isRejected: boolean;
@@ -60,6 +62,7 @@ interface AuthContextValue {
     targetRole: string;
     departmentTitle?: string;
     requestedRole?: UserRole;
+    accessCode?: string;
   }) => Promise<void>;
   updateProfileFields: (data: {
     fullName: string;
@@ -119,7 +122,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [inAdminRegistry, setInAdminRegistry] = useState(false);
   const [selectedPortal, setSelectedPortalState] = useState<UserRole>(() => {
     try {
-      return window.localStorage.getItem(PORTAL_CHOICE_KEY) === 'admin' ? 'admin' : 'student';
+      const saved = window.localStorage.getItem(PORTAL_CHOICE_KEY);
+      if (saved === 'admin') return 'admin';
+      if (saved === 'lead') return 'lead';
+      return 'student';
     } catch {
       return 'student';
     }
@@ -163,19 +169,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (snap.exists()) {
         const d = snap.data();
         const storedRole: UserRole =
-          d.role === 'admin' || d.role === 'trainer' ? 'admin' : 'student';
+          d.role === 'admin' || d.role === 'trainer'
+            ? 'admin'
+            : d.role === 'lead'
+            ? 'lead'
+            : 'student';
         const effectiveRole: UserRole = isApprovedAdmin ? 'admin' : storedRole;
         const requestedRole: UserRole =
-          d.requestedRole === 'admin' || storedRole === 'admin' ? 'admin' : 'student';
+          d.requestedRole === 'admin' || storedRole === 'admin'
+            ? 'admin'
+            : d.requestedRole === 'lead' || storedRole === 'lead'
+            ? 'lead'
+            : 'student';
         const accountCategory: UserRole = isApprovedAdmin ? 'admin' : requestedRole;
 
-        // Strict one-category lock: block non-Super-Admin accounts from entering the opposite portal
+        // Strict one-category lock: block non-Super-Admin accounts from entering the wrong portal
         const attemptedRole = activePortalAttemptRef.current;
         activePortalAttemptRef.current = null;
         if (!isSa && attemptedRole && attemptedRole !== accountCategory) {
-          const lockedLabel = accountCategory === 'admin' ? 'Admin' : 'Student';
-          const triedLabel = attemptedRole === 'admin' ? 'Admin' : 'Student';
-          const errMsg = `This account is already registered as a ${lockedLabel} account and cannot sign in or apply under the ${triedLabel} category. Only the Super Admin (${PRIMARY_ADMIN_EMAIL}) can change an account's category.`;
+          const roleName = (r: UserRole) =>
+            r === 'admin' ? 'Admin' : r === 'lead' ? 'Free Demo (Lead)' : 'Student';
+          const lockedLabel = roleName(accountCategory);
+          const triedLabel = roleName(attemptedRole);
+          const errMsg =
+            accountCategory === 'lead'
+              ? `This account is currently in ${lockedLabel} mode and cannot sign in under the ${triedLabel} portal yet. Use "Try Demo" to continue your preview, or ask your Arzon Global coordinator to convert your account to Student after enrolling.`
+              : `This account is already registered as a ${lockedLabel} account and cannot sign in under the ${triedLabel} category. Only the Super Admin (${PRIMARY_ADMIN_EMAIL}) can change an account's category.`;
           setAuthError(errMsg);
           setSelectedPortal(accountCategory);
           setHasExistingDoc(false);
@@ -222,6 +241,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           cohort: String(d.cohort || 'Hyderabad Cohort 2026'),
           targetRole: String(d.targetRole || 'Drug Safety Associate / PV Associate'),
           onboardingComplete: Boolean(d.onboardingComplete),
+          accessCode: d.accessCode ? String(d.accessCode) : undefined,
           createdAtIso,
           updatedAtIso,
           lastActiveAtIso,
@@ -254,12 +274,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           uid: u.uid,
           fullName: (u.displayName || 'Pharmacy Learner').slice(0, 120),
           email: (u.email || '').slice(0, 160),
-          role: isApprovedAdmin ? 'admin' : 'student',
+          role: isApprovedAdmin ? 'admin' : initialReq === 'lead' ? 'lead' : 'student',
           requestedRole: initialReq,
           isSuperAdmin: isSa,
-          approvalStatus: isApprovedAdmin ? 'approved' : 'pending',
+          approvalStatus: isApprovedAdmin || initialReq === 'lead' ? 'approved' : 'pending',
           degree: 'B.Pharm',
-          cohort: 'Hyderabad Cohort 2026',
+          cohort: initialReq === 'lead' ? 'Demo Preview' : 'Hyderabad Cohort 2026',
           targetRole: 'Drug Safety Associate / PV Associate',
           onboardingComplete: false,
           createdAtIso: new Date().toISOString(),
@@ -475,6 +495,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       targetRole: string;
       departmentTitle?: string;
       requestedRole?: UserRole;
+      accessCode?: string;
     }) => {
       if (!firebaseUser) return;
       const userPath = `users/${firebaseUser.uid}`;
@@ -500,7 +521,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ? 'admin'
         : data.requestedRole || selectedPortal;
 
+      const invalidCodeMessage =
+        'This access pass is invalid, already used, revoked, or assigned to a different email address. Please confirm your exact code with your Arzon Global coordinator.';
+
       let createdAtIso = profile?.createdAtIso || new Date().toISOString();
+      let isPassValidationError = false;
       try {
         const snap = await getDoc(ref);
         if (snap.exists()) {
@@ -508,6 +533,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const existingCategory: UserRole =
             existingData.requestedRole === 'admin' || existingData.role === 'admin' || existingData.role === 'trainer'
               ? 'admin'
+              : existingData.requestedRole === 'lead' || existingData.role === 'lead'
+              ? 'lead'
               : 'student';
           createdAtIso = existingData.createdAt?.toDate?.()?.toISOString?.() || createdAtIso;
           await updateDoc(ref, {
@@ -547,54 +574,208 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } else {
           createdAtIso = new Date().toISOString();
           const initialApproval: ApprovalStatus = isApprovedAdmin ? 'approved' : 'pending';
-          await setDoc(ref, {
-            uid: firebaseUser.uid,
-            fullName: cleanName,
-            email: (firebaseUser.email || '').slice(0, 160),
-            ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
-            role: isApprovedAdmin ? 'admin' : 'student',
-            requestedRole: reqRole,
-            isSuperAdmin: isSa,
-            approvalStatus: initialApproval,
-            ...(cleanDept ? { departmentTitle: cleanDept } : {}),
-            degree: data.degree,
-            ...(cleanCollege ? { collegeName: cleanCollege } : {}),
-            ...(cleanGradYear ? { graduationYear: cleanGradYear } : {}),
-            ...(cleanCity ? { city: cleanCity } : {}),
-            cohort: cleanCohort,
-            targetRole: cleanRole,
-            onboardingComplete: true,
-            lastActiveAt: serverTimestamp(),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          setHasExistingDoc(true);
-          setLockedCategory(isSa ? null : reqRole);
-          setSelectedPortal(isSa ? selectedPortal : reqRole);
-          setProfile({
-            uid: firebaseUser.uid,
-            fullName: cleanName,
-            email: firebaseUser.email || '',
-            mobileNumber: cleanMobile.length >= 7 ? cleanMobile : undefined,
-            role: isApprovedAdmin ? 'admin' : 'student',
-            requestedRole: reqRole,
-            isSuperAdmin: isSa,
-            approvalStatus: initialApproval,
-            departmentTitle: cleanDept || undefined,
-            degree: data.degree,
-            collegeName: cleanCollege || undefined,
-            graduationYear: cleanGradYear || undefined,
-            city: cleanCity || undefined,
-            cohort: cleanCohort,
-            targetRole: cleanRole,
-            onboardingComplete: true,
-            createdAtIso,
-            lastActiveAtIso: new Date().toISOString(),
-            recommendationTag: 'none',
-          });
+          const emailRaw = (firebaseUser.email || '').slice(0, 160);
+          const emailLower = emailRaw.toLowerCase();
+
+          if (!isApprovedAdmin && reqRole === 'student') {
+            const cleanCode = (data.accessCode || '').trim().toUpperCase();
+            if (!INVITE_CODE_REGEX.test(cleanCode)) {
+              isPassValidationError = true;
+              throw new Error(
+                'Please enter a valid Personal Student Access Pass in the format ARZ-XXXX-XXXX.'
+              );
+            }
+
+            const inviteRef = doc(db, 'studentInvites', cleanCode);
+            let inviteSnap;
+            try {
+              inviteSnap = await getDoc(inviteRef);
+            } catch {
+              isPassValidationError = true;
+              throw new Error(invalidCodeMessage);
+            }
+            if (!inviteSnap.exists()) {
+              isPassValidationError = true;
+              throw new Error(invalidCodeMessage);
+            }
+            const inv = inviteSnap.data();
+            const boundEmail = String(inv.boundEmail || '').trim().toLowerCase();
+            if (inv.status !== 'active' || (boundEmail && boundEmail !== emailLower)) {
+              isPassValidationError = true;
+              throw new Error(invalidCodeMessage);
+            }
+
+            const inviteCohort =
+              typeof inv.cohort === 'string' && inv.cohort.trim()
+                ? inv.cohort.trim().slice(0, 60)
+                : cleanCohort;
+
+            const batch = writeBatch(db);
+            batch.set(ref, {
+              uid: firebaseUser.uid,
+              fullName: cleanName,
+              email: emailRaw,
+              ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
+              role: 'student',
+              requestedRole: 'student',
+              isSuperAdmin: false,
+              approvalStatus: 'pending',
+              accessCode: cleanCode,
+              degree: data.degree,
+              ...(cleanCollege ? { collegeName: cleanCollege } : {}),
+              ...(cleanGradYear ? { graduationYear: cleanGradYear } : {}),
+              ...(cleanCity ? { city: cleanCity } : {}),
+              cohort: inviteCohort,
+              targetRole: cleanRole,
+              onboardingComplete: true,
+              lastActiveAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.update(inviteRef, {
+              status: 'redeemed',
+              redeemedByUid: firebaseUser.uid,
+              redeemedByEmail: emailLower,
+              redeemedAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+
+            try {
+              await batch.commit();
+            } catch (batchErr) {
+              const code =
+                typeof batchErr === 'object' && batchErr !== null && 'code' in batchErr
+                  ? String((batchErr as { code?: unknown }).code || '')
+                  : '';
+              if (code === 'permission-denied') {
+                isPassValidationError = true;
+                throw new Error(invalidCodeMessage);
+              }
+              throw batchErr;
+            }
+
+            setHasExistingDoc(true);
+            setLockedCategory('student');
+            setSelectedPortal('student');
+            setProfile({
+              uid: firebaseUser.uid,
+              fullName: cleanName,
+              email: emailRaw,
+              mobileNumber: cleanMobile.length >= 7 ? cleanMobile : undefined,
+              role: 'student',
+              requestedRole: 'student',
+              isSuperAdmin: false,
+              approvalStatus: 'pending',
+              accessCode: cleanCode,
+              degree: data.degree,
+              collegeName: cleanCollege || undefined,
+              graduationYear: cleanGradYear || undefined,
+              city: cleanCity || undefined,
+              cohort: inviteCohort,
+              targetRole: cleanRole,
+              onboardingComplete: true,
+              createdAtIso,
+              lastActiveAtIso: new Date().toISOString(),
+              recommendationTag: 'none',
+            });
+          } else if (!isApprovedAdmin && reqRole === 'lead') {
+            const demoCohort = cleanCohort || 'Demo Preview';
+            await setDoc(ref, {
+              uid: firebaseUser.uid,
+              fullName: cleanName,
+              email: emailRaw,
+              ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
+              role: 'lead',
+              requestedRole: 'lead',
+              isSuperAdmin: false,
+              approvalStatus: 'approved',
+              degree: data.degree,
+              ...(cleanCollege ? { collegeName: cleanCollege } : {}),
+              ...(cleanGradYear ? { graduationYear: cleanGradYear } : {}),
+              ...(cleanCity ? { city: cleanCity } : {}),
+              cohort: demoCohort,
+              targetRole: cleanRole,
+              onboardingComplete: true,
+              lastActiveAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setHasExistingDoc(true);
+            setLockedCategory('lead');
+            setSelectedPortal('lead');
+            setProfile({
+              uid: firebaseUser.uid,
+              fullName: cleanName,
+              email: emailRaw,
+              mobileNumber: cleanMobile.length >= 7 ? cleanMobile : undefined,
+              role: 'lead',
+              requestedRole: 'lead',
+              isSuperAdmin: false,
+              approvalStatus: 'approved',
+              degree: data.degree,
+              collegeName: cleanCollege || undefined,
+              graduationYear: cleanGradYear || undefined,
+              city: cleanCity || undefined,
+              cohort: demoCohort,
+              targetRole: cleanRole,
+              onboardingComplete: true,
+              createdAtIso,
+              lastActiveAtIso: new Date().toISOString(),
+              recommendationTag: 'none',
+            });
+          } else {
+            await setDoc(ref, {
+              uid: firebaseUser.uid,
+              fullName: cleanName,
+              email: emailRaw,
+              ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
+              role: isApprovedAdmin ? 'admin' : 'student',
+              requestedRole: reqRole,
+              isSuperAdmin: isSa,
+              approvalStatus: initialApproval,
+              ...(cleanDept ? { departmentTitle: cleanDept } : {}),
+              degree: data.degree,
+              ...(cleanCollege ? { collegeName: cleanCollege } : {}),
+              ...(cleanGradYear ? { graduationYear: cleanGradYear } : {}),
+              ...(cleanCity ? { city: cleanCity } : {}),
+              cohort: cleanCohort,
+              targetRole: cleanRole,
+              onboardingComplete: true,
+              lastActiveAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setHasExistingDoc(true);
+            setLockedCategory(isSa ? null : reqRole);
+            setSelectedPortal(isSa ? selectedPortal : reqRole);
+            setProfile({
+              uid: firebaseUser.uid,
+              fullName: cleanName,
+              email: emailRaw,
+              mobileNumber: cleanMobile.length >= 7 ? cleanMobile : undefined,
+              role: isApprovedAdmin ? 'admin' : 'student',
+              requestedRole: reqRole,
+              isSuperAdmin: isSa,
+              approvalStatus: initialApproval,
+              departmentTitle: cleanDept || undefined,
+              degree: data.degree,
+              collegeName: cleanCollege || undefined,
+              graduationYear: cleanGradYear || undefined,
+              city: cleanCity || undefined,
+              cohort: cleanCohort,
+              targetRole: cleanRole,
+              onboardingComplete: true,
+              createdAtIso,
+              lastActiveAtIso: new Date().toISOString(),
+              recommendationTag: 'none',
+            });
+          }
         }
         lastTouchRef.current = Date.now();
       } catch (err) {
+        if (isPassValidationError) {
+          throw err;
+        }
         handleFirestoreError(err, OperationType.WRITE, userPath);
       }
     },
@@ -638,12 +819,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     inAdminRegistry ||
     (profile?.role === 'admin' && profile?.approvalStatus === 'approved');
 
-  const isApproved = isOrgAdmin || (profile?.approvalStatus ?? 'approved') === 'approved';
+  const isLead = !isOrgAdmin && profile?.role === 'lead';
+  const isApproved = isOrgAdmin || isLead || (profile?.approvalStatus ?? 'approved') === 'approved';
   const isPendingApproval = Boolean(
-    profile?.onboardingComplete && !isOrgAdmin && profile?.approvalStatus === 'pending'
+    profile?.onboardingComplete && !isOrgAdmin && !isLead && profile?.approvalStatus === 'pending'
   );
   const isRejected = Boolean(
-    profile?.onboardingComplete && !isOrgAdmin && profile?.approvalStatus === 'rejected'
+    profile?.onboardingComplete && !isOrgAdmin && !isLead && profile?.approvalStatus === 'rejected'
   );
 
   return (
@@ -659,6 +841,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isSuperAdmin,
         isOrgAdmin,
         isTrainer: isOrgAdmin,
+        isLead,
         isApproved,
         isPendingApproval,
         isRejected,

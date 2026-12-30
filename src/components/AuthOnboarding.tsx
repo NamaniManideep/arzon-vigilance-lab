@@ -10,6 +10,7 @@ import {
   Globe,
   GraduationCap,
   Handshake,
+  KeyRound,
   Landmark,
   Layers,
   Lock,
@@ -27,6 +28,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { TARGET_PV_ROLES, TRANSPARENCY_DISCLAIMER } from '../data/curriculum';
 import { SYNTHETIC_CASES } from '../data/cases';
+import { INVITE_CODE_REGEX } from '../lib/adminOps';
 import type { DegreeType, UserRole } from '../types/pv';
 import { ArzonBrandLockup } from './ArzonBrand';
 import { AuthAccessModal } from './AuthAccessModal';
@@ -306,6 +308,7 @@ export function AuthOnboarding() {
   const [cohort, setCohort] = useState(profile?.cohort || 'Hyderabad Cohort 2026');
   const [targetRole, setTargetRole] = useState(profile?.targetRole || TARGET_PV_ROLES[0].title);
   const [departmentTitle, setDepartmentTitle] = useState('PV Trainer / Mentor');
+  const [accessCode, setAccessCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [activeSection, setActiveSection] = useState('how-it-works');
@@ -332,15 +335,22 @@ export function AuthOnboarding() {
     return () => observer.disconnect();
   }, [firebaseUser, profile]);
 
-  // Step 2: Role-Aware Profile Submission (Student OR Admin — both require approval)
+  // Step 2: Role-Aware Profile Submission (Lead Demo / Student / Admin)
   if (firebaseUser && profile && !profile.onboardingComplete) {
     const isCategoryLocked = hasExistingDoc && !isSuperAdmin && Boolean(lockedCategory);
     const effectivePortal = isCategoryLocked && lockedCategory ? lockedCategory : selectedPortal;
     const isAdminReq = effectivePortal === 'admin';
+    const isLeadReq = effectivePortal === 'lead';
+    const needsInvitePass = !isAdminReq && !isLeadReq && !hasExistingDoc && !isSuperAdmin;
     const handleFinish = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!fullName.trim()) {
         setFormError('Please enter your full name.');
+        return;
+      }
+      const cleanCode = accessCode.trim().toUpperCase();
+      if (needsInvitePass && !INVITE_CODE_REGEX.test(cleanCode)) {
+        setFormError('Please enter your personal access pass in the format ARZ-XXXX-XXXX.');
         return;
       }
       const digitsOnly = mobileNumber.replace(/\D/g, '');
@@ -366,9 +376,14 @@ export function AuthOnboarding() {
           targetRole,
           departmentTitle: isAdminReq ? departmentTitle : undefined,
           requestedRole: effectivePortal,
+          accessCode: needsInvitePass ? cleanCode : undefined,
         });
-      } catch {
-        setFormError('Unable to save your profile. Please try again.');
+      } catch (err) {
+        setFormError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to save your profile. Please try again.'
+        );
       } finally {
         setSubmitting(false);
       }
@@ -399,42 +414,91 @@ export function AuthOnboarding() {
             <div className="flex items-center gap-2.5 p-3 rounded-xl bg-[#0F1114] border border-[#38BDF8]/30 text-xs text-[#CBD5E1] mb-6">
               <Lock className="w-4 h-4 text-[#38BDF8] shrink-0" />
               <span>
-                Locked to <strong className="text-[#F3F6FA]">{isAdminReq ? 'Admin (incl. Trainer)' : 'Student'}</strong> category. Only the Super Admin can change an account&apos;s category.
+                Locked to{' '}
+                <strong className="text-[#F3F6FA]">
+                  {isAdminReq ? 'Admin (incl. Trainer)' : isLeadReq ? 'Free Demo (Lead)' : 'Student'}
+                </strong>{' '}
+                category. Only the Super Admin or Admissions Team can change an account&apos;s category.
               </span>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2 p-1 bg-[#0F1114] border border-[#2A303B] rounded-xl mb-6">
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#0F1114] border border-[#2A303B] rounded-xl mb-6">
+              <button
+                type="button"
+                onClick={() => setSelectedPortal('lead')}
+                className={`btn-tactile py-2 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                  isLeadReq ? 'bg-[#34D399] text-[#08111A]' : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
+                }`}
+              >
+                Free Demo
+              </button>
               <button
                 type="button"
                 onClick={() => setSelectedPortal('student')}
-                className={`btn-tactile py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                  !isAdminReq ? 'bg-[#38BDF8] text-[#08111A]' : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
+                className={`btn-tactile py-2 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                  !isAdminReq && !isLeadReq ? 'bg-[#38BDF8] text-[#08111A]' : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
                 }`}
               >
-                1. Student
+                Student
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedPortal('admin')}
-                className={`btn-tactile py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                className={`btn-tactile py-2 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
                   isAdminReq ? 'bg-[#38BDF8] text-[#08111A]' : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
                 }`}
               >
-                2. Admin (incl. Trainer)
+                Admin
               </button>
             </div>
           )}
 
           <h1 className="text-2xl text-[#F3F6FA] font-semibold tracking-tight mb-2">
-            {isAdminReq ? 'Request Admin / Trainer Access' : 'Complete your Student profile'}
+            {isAdminReq
+              ? 'Request Admin / Trainer Access'
+              : isLeadReq
+              ? 'Start Free Demo Preview'
+              : 'Complete your Student profile'}
           </h1>
           <p className="text-sm text-[#A3ADBC] mb-7 leading-relaxed">
             {isAdminReq
-              ? 'Your Admin profile request (includes Trainer & Mentor tools) will be saved for Super Admin approval. Once submitted, this Google account is locked to the Admin category.'
-              : 'Your Student profile will be reviewed by an Admin before unlocking your 12-Week Task cases. Once submitted, this Google account is locked to the Student category.'}
+              ? 'Your Admin profile request (includes Trainer & Mentor tools) will be saved for Super Admin approval. Once submitted, this account is locked to the Admin category.'
+              : isLeadReq
+              ? 'Explore Arzon Vigilance Lab right away with 2 foundational Week 1 safety cases. No access pass required — remaining 31 cases and Projects 1–2 unlock once our admissions team converts your account to an enrolled Student.'
+              : 'Enrollment is invite-only. Enter your one-time personal access pass below — after submission, an Admin will also approve your profile before unlocking your 12-Week Task cases.'}
           </p>
 
           <form onSubmit={handleFinish} className="space-y-5">
+            {needsInvitePass && (
+              <div className="p-4 rounded-xl bg-[#0F1114] border border-[#38BDF8]/35 space-y-2">
+                <label
+                  htmlFor="student-access-code"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-[#7DD3FC]"
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  Personal Student Access Pass <span className="text-[#FB7185]">*</span>
+                </label>
+                <input
+                  id="student-access-code"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={16}
+                  value={accessCode}
+                  onChange={(e) => {
+                    const formatted = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+                    setAccessCode(formatted);
+                  }}
+                  placeholder="ARZ-XXXX-XXXX"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono tracking-wider border border-[#2A303B] rounded-lg bg-[#16191F] text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none uppercase"
+                  required
+                />
+                <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+                  Single-use pass issued by your Arzon Global coordinator. If you don&apos;t have a code yet, please contact the admissions desk before continuing.
+                </p>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">Full Name</label>
               <input
@@ -599,12 +663,18 @@ export function AuthOnboarding() {
             <button
               type="submit"
               disabled={submitting}
-              className="btn-tactile w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] disabled:opacity-60 cursor-pointer"
+              className={`btn-tactile w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-[#08111A] rounded-lg disabled:opacity-60 cursor-pointer ${
+                isLeadReq ? 'bg-[#34D399] hover:bg-[#6EE7B7]' : 'bg-[#38BDF8] hover:bg-[#7DD3FC]'
+              }`}
             >
               {submitting
-                ? 'Submitting profile...'
+                ? isLeadReq
+                  ? 'Opening demo dashboard...'
+                  : 'Submitting profile...'
                 : isAdminReq
                 ? 'Submit Admin Request for Approval'
+                : isLeadReq
+                ? 'Start Free Demo (2 Cases)'
                 : 'Submit Student Profile for Approval'}
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -659,9 +729,17 @@ export function AuthOnboarding() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setAuthModalPortal('lead')}
+              disabled={signingIn}
+              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              Try Demo
+            </button>
+            <button
+              type="button"
               onClick={() => setAuthModalPortal('student')}
               disabled={signingIn}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
               Student
               <ArrowRight className="w-3.5 h-3.5" />
@@ -670,7 +748,7 @@ export function AuthOnboarding() {
               type="button"
               onClick={() => setAuthModalPortal('admin')}
               disabled={signingIn}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
               Admin
             </button>
@@ -1481,15 +1559,25 @@ export function AuthOnboarding() {
                   Sign in with Email &amp; Password or Google as a Student or Admin. Every case draft, score, exam attempt, and reminder saves securely to your account.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setAuthModalPortal('student')}
-                disabled={signingIn}
-                className="btn-tactile inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {signingIn ? 'Connecting...' : 'Enter as Student'}
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAuthModalPortal('lead')}
+                  disabled={signingIn}
+                  className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Try Free Demo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthModalPortal('student')}
+                  disabled={signingIn}
+                  className="btn-tactile inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {signingIn ? 'Connecting...' : 'Enter as Student'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         </section>

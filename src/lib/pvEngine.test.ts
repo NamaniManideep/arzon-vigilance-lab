@@ -34,7 +34,6 @@ test('All valid cases reference existing MedDRA and WHODrug entries and pass gol
     p.hasProduct = c.gold.hasProduct;
     p.hasEvent = c.gold.hasEvent;
     p.isValidIcsr = c.gold.isValidIcsr ? 'yes' : 'no';
-
     if (!c.gold.isValidIcsr) {
       p.dayZero = '';
       p.followUpNeeded = 'yes';
@@ -49,7 +48,6 @@ test('All valid cases reference existing MedDRA and WHODrug entries and pass gol
         SIMULATED_WHODRUG.some((d) => d.activeIngredient.toLowerCase().includes(needle) || d.tradeName.toLowerCase().includes(needle)),
         `Missing WHODrug for ${c.id}`
       );
-
       p.dayZero = c.gold.dayZero;
       p.duplicateReviewed = true;
       p.isDuplicate = c.gold.isDuplicate ? 'yes' : 'no';
@@ -66,7 +64,6 @@ test('All valid cases reference existing MedDRA and WHODrug entries and pass gol
       p.expectedness = c.gold.expectedness;
       p.reportingTimelineDays = String(c.gold.reportingTimelineDays) as typeof p.reportingTimelineDays;
       p.whoUmc = c.gold.whoUmc;
-
       const target = Math.round((c.gold.naranjoExpectedRange[0] + c.gold.naranjoExpectedRange[1]) / 2);
       p.naranjoAnswers = { q1: 'yes', q2: 'yes', q3: 'yes', q4: 'dk', q5: 'no', q6: 'dk', q7: 'dk', q8: 'dk', q9: 'dk', q10: 'yes' };
       const nar = computeNaranjoScore(p.naranjoAnswers);
@@ -82,7 +79,6 @@ test('All valid cases reference existing MedDRA and WHODrug entries and pass gol
       p.narrative = `${c.gold.narrativeKeywords.join(' ')} `.padEnd(140, 'clinical detail ');
       p.qcChecklist = p.qcChecklist.map((q) => ({ ...q, checked: true }));
     }
-
     const res = gradeIcsrSubmission(c, p);
     assert.ok(res.accuracyScore >= 90, `${c.id} accuracy ${res.accuracyScore} < 90`);
     assert.equal(res.criticalErrors.length, 0, `${c.id} had critical errors`);
@@ -112,7 +108,6 @@ test('computeWeekUnlockStatus enforces sequential gating and admin override', ()
   const init = computeWeekUnlockStatus({}, SYNTHETIC_CASES, false);
   assert.equal(init.unlockedWeek, 1);
   assert.equal(init.weekProgress[2].unlocked, false);
-
   const w1Pass: Record<string, CaseWorkRecord> = {};
   for (const c of SYNTHETIC_CASES.filter((x) => x.weekNumber === 1).slice(0, 2)) {
     w1Pass[c.id] = {
@@ -129,7 +124,6 @@ test('computeWeekUnlockStatus enforces sequential gating and admin override', ()
   assert.equal(afterW1.unlockedWeek, 2);
   assert.equal(afterW1.weekProgress[2].unlocked, true);
   assert.equal(afterW1.weekProgress[3].unlocked, false);
-
   const withOverride = computeWeekUnlockStatus({}, SYNTHETIC_CASES, false, 6);
   assert.equal(withOverride.unlockedWeek, 6);
   assert.equal(withOverride.weekProgress[6].unlocked, true);
@@ -139,17 +133,14 @@ test('calculateDisproportionality, generateE2bR3TrainingXml, and addDays handle 
   const z = calculateDisproportionality(0, 0, 0, 0);
   assert.ok(Number.isFinite(z.prr) && Number.isFinite(z.ror) && Number.isFinite(z.chiSquare));
   assert.equal(z.isStatisticalSignal, false);
-
   const sig = calculateDisproportionality(12, 80, 10, 900);
   assert.equal(sig.isStatisticalSignal, true);
-
   const c = SYNTHETIC_CASES[0];
   const p = createBlankIcsrPayload(c);
   p.narrative = '<script>alert("xss")</script> & "test"';
   const xml = generateE2bR3TrainingXml(c, p);
   assert.ok(!xml.includes('<script>'));
   assert.ok(xml.includes('&lt;script&gt;'));
-
   assert.equal(addDays('2026-12-01', 15), '2026-12-16');
   assert.equal(addDays('', 15), '—');
 });
@@ -160,10 +151,18 @@ test('safeSerializeJson serializes valid payloads and rejects oversized payloads
   assert.throws(() => safeSerializeJson({ big: 'x'.repeat(200) }, 100), /storage limit/);
 });
 
-test('Blank untouched ICSR submissions never pass the 60% unlock threshold on any case', () => {
+test('Blank untouched and wrongly-marked-valid invalid ICSR submissions never pass the 60% unlock threshold', () => {
   for (const c of SYNTHETIC_CASES) {
     const res = gradeIcsrSubmission(c, createBlankIcsrPayload(c));
     assert.ok(res.accuracyScore < 60, `${c.id} blank payload scored ${res.accuracyScore}%`);
     assert.ok(res.criticalErrors.length >= 1, `${c.id} blank payload had 0 critical errors`);
+
+    if (!c.gold.isValidIcsr) {
+      const wrongYes = createBlankIcsrPayload(c);
+      wrongYes.isValidIcsr = 'yes';
+      const wrongRes = gradeIcsrSubmission(c, wrongYes);
+      assert.equal(wrongRes.accuracyScore, 0, `${c.id} wrong 'yes' scored ${wrongRes.accuracyScore}%`);
+      assert.equal(wrongRes.criticalErrors.length, 2, `${c.id} wrong 'yes' should have 2 critical errors`);
+    }
   }
 });

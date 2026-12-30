@@ -46,7 +46,7 @@ const NAV_ITEMS: {
 ];
 
 export function AppShell({ activeView, onNavigate, breadcrumb, topAction, children }: AppShellProps) {
-  const { profile, isSuperAdmin, isOrgAdmin, signOut } = useAuth();
+  const { profile, isSuperAdmin, isOrgAdmin, isLead, signOut } = useAuth();
   const {
     saveStatus,
     reminders,
@@ -64,7 +64,9 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
   });
 
   const isNavLocked = (id: AppView) =>
-    (id === 'literature' && !isProject2Unlocked) || (id === 'ops' && !isProject3Unlocked);
+    (isLead && (id === 'literature' || id === 'ops' || id === 'assessment')) ||
+    (id === 'literature' && !isProject2Unlocked) ||
+    (id === 'ops' && !isProject3Unlocked);
 
   const initials = (profile?.fullName || 'U')
     .split(/\s+/)
@@ -73,7 +75,13 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
     .slice(0, 2)
     .toUpperCase();
 
-  const roleLabel = isSuperAdmin ? 'Super Admin' : isOrgAdmin ? 'Admin' : profile?.degree;
+  const roleLabel = isSuperAdmin
+    ? 'Super Admin'
+    : isOrgAdmin
+    ? 'Admin'
+    : isLead
+    ? 'Free Demo (Lead)'
+    : profile?.degree;
 
   return (
     <div className="min-h-screen bg-[#0F1114] text-[#F3F6FA] flex">

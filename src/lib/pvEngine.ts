@@ -217,43 +217,57 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
       : 'This intake is missing identifiable patient, reporter, and/or specific product.'
   );
 
-  // If gold is INVALID, focus grading on recognizing missing criteria and not forcing Day Zero
+  // If gold is INVALID, focus grading on recognizing missing criteria and not forcing Day Zero.
+  // Require the learner to explicitly determine "Invalid (No)" before awarding credit for
+  // unchecked criteria or a blank Day Zero so an untouched blank form cannot score 67% and pass.
   if (!g.isValidIcsr) {
-    const validityAnswered = p.isValidIcsr === 'yes' || p.isValidIcsr === 'no';
+    const confirmedInvalid = p.isValidIcsr === 'no';
     check(
       'hasPatient',
       'Identifiable Patient Check',
-      validityAnswered && p.hasPatient === g.hasPatient,
+      confirmedInvalid && p.hasPatient === g.hasPatient,
       false,
       'Missing',
-      p.hasPatient ? 'Checked present' : validityAnswered ? 'Missing' : 'Unanswered',
+      !confirmedInvalid
+        ? 'Not assessed (answer Validity first)'
+        : p.hasPatient
+        ? 'Checked present'
+        : 'Missing',
       'No age, sex, or initials were supplied.'
     );
     check(
       'hasReporter',
       'Identifiable Reporter Check',
-      validityAnswered && p.hasReporter === g.hasReporter,
+      confirmedInvalid && p.hasReporter === g.hasReporter,
       false,
       'Missing',
-      p.hasReporter ? 'Checked present' : validityAnswered ? 'Missing' : 'Unanswered',
+      !confirmedInvalid
+        ? 'Not assessed (answer Validity first)'
+        : p.hasReporter
+        ? 'Checked present'
+        : 'Missing',
       'Anonymous submission has no name, email, or phone.'
     );
     check(
       'hasProduct',
       'Specific Suspect Product Check',
-      validityAnswered && p.hasProduct === g.hasProduct,
+      confirmedInvalid && p.hasProduct === g.hasProduct,
       false,
       'Missing',
-      p.hasProduct ? 'Checked present' : validityAnswered ? 'Missing' : 'Unanswered',
+      !confirmedInvalid
+        ? 'Not assessed (answer Validity first)'
+        : p.hasProduct
+        ? 'Checked present'
+        : 'Missing',
       '“A blood pressure tablet” does not uniquely identify which product was taken.'
     );
     check(
       'dayZero',
       'Day Zero Clock Handling',
-      validityAnswered && !p.dayZero.trim(),
+      confirmedInvalid && !p.dayZero.trim(),
       true,
       'Blank (clock NOT started)',
-      p.dayZero || (validityAnswered ? 'Blank' : 'Unanswered'),
+      p.dayZero || (!confirmedInvalid ? 'Not assessed (answer Validity first)' : 'Blank'),
       'Never start the Day Zero regulatory clock on an invalid report.'
     );
     check(
@@ -363,10 +377,12 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
     check(
       'seriousnessCriteria',
       'ICH E2A Seriousness Criteria',
-      g.seriousnessCriteria.length === 0 || critOverlap.length >= Math.min(1, g.seriousnessCriteria.length) && critOverlap.length === g.seriousnessCriteria.length,
+      g.seriousnessCriteria.length === 0
+        ? p.isSerious === 'no' && p.seriousnessCriteria.length === 0
+        : critOverlap.length === g.seriousnessCriteria.length,
       false,
       g.seriousnessCriteria.join(', ') || 'None',
-      p.seriousnessCriteria.join(', ') || 'None',
+      p.seriousnessCriteria.join(', ') || (!p.isSerious ? 'Unanswered' : 'None'),
       'Select every applicable seriousness criterion documented in the source.'
     );
 
@@ -618,3 +634,4 @@ export function safeSerializeJson(value: unknown, maxLength: number): string {
   }
   return serialized;
 }
+

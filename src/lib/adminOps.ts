@@ -22,18 +22,24 @@ import {
   MIN_PASS_ACCURACY_TO_UNLOCK,
   safeSerializeJson,
 } from './pvEngine';
-import type {
-  ApprovalStatus,
-  AuditLogRecord,
-  CaseWorkRecord,
-  RecommendationTag,
-  ReminderRecord,
-  TrainerRegistryEntry,
-  TrainerReviewRecord,
-  UserProfile,
+import {
+  DEMO_CASE_IDS,
+  type ApprovalStatus,
+  type AuditLogRecord,
+  type CaseWorkRecord,
+  type RecommendationTag,
+  type ReminderRecord,
+  type StudentInviteRecord,
+  type StudentInviteStatus,
+  type TrainerRegistryEntry,
+  type TrainerReviewRecord,
+  type UserProfile,
+  type UserRole,
 } from '../types/pv';
 
 export const MAX_SUPER_ADMINS = 2;
+export const INVITE_CODE_REGEX = /^ARZ-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export interface CleanSlateSummary {
   users: number;
@@ -43,6 +49,7 @@ export interface CleanSlateSummary {
   superAdmins: number;
   trainerReviews: number;
   reminders: number;
+  studentInvites: number;
 }
 
 export interface StaffActor {
@@ -73,6 +80,8 @@ export interface StudentCohortRow {
   review: TrainerReviewRecord | null;
   remindersSent: number;
   unreadReminders: number;
+  demoCompletedCount: number;
+  demoAvgScore: number | null;
 }
 
 export const RECOMMENDATION_LABELS: Record<RecommendationTag, string> = {
@@ -120,6 +129,133 @@ export async function logAuditEvent(
     detail: detail.slice(0, 600),
     createdAt: serverTimestamp(),
   });
+}
+
+function randomInviteSegment(length: number): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return out;
+}
+
+export function generateInviteCode(): string {
+  return `ARZ-${randomInviteSegment(4)}-${randomInviteSegment(4)}`;
+}
+
+export async function listStudentInvites(): Promise<StudentInviteRecord[]> {
+  const snap = await getDocs(query(collection(db, 'studentInvites'), limit(200)));
+  const invites: StudentInviteRecord[] = [];
+  snap.forEach((d) => {
+    const data = d.data();
+    const rawStatus = String(data.status || 'active');
+    const status: StudentInviteStatus =
+      rawStatus === 'redeemed' || rawStatus === 'revoked' ? rawStatus : 'active';
+    invites.push({
+      code: String(data.code || d.id),
+      boundEmail: data.boundEmail ? String(data.boundEmail) : undefined,
+      studentName: data.studentName ? String(data.studentName) : undefined,
+      cohort: data.cohort ? String(data.cohort) : undefined,
+      status,
+      createdByUid: String(data.createdByUid || ''),
+      createdByName: String(data.createdByName || 'Admin'),
+      redeemedByUid: data.redeemedByUid ? String(data.redeemedByUid) : undefined,
+      redeemedByEmail: data.redeemedByEmail ? String(data.redeemedByEmail) : undefined,
+      createdAtIso: data.createdAt?.toDate?.()?.toISOString?.() || undefined,
+      redeemedAtIso: data.redeemedAt?.toDate?.()?.toISOString?.() || undefined,
+    });
+  });
+  invites.sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
+  return invites;
+}
+
+export async function createStudentInvite(
+  actor: StaffActor,
+  input: {
+    boundEmail?: string;
+    studentName?: string;
+    cohort?: string;
+  }
+): Promise<StudentInviteRecord> {
+  const cleanEmail = (input.boundEmail || '').trim().toLowerCase().slice(0, 160);
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid student email address or leave it blank.');
+  }
+  const cleanStudentName = (input.studentName || '').trim().slice(0, 120);
+  const cleanCohort = (input.cohort || '').trim().slice(0, 60);
+
+  let code = generateInviteCode();
+  // Best-effort collision avoidance (1 in ~1 trillion keyspace)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const existing = await getDoc(doc(db, 'studentInvites', code)).catch(() => null);
+    if (!existing || !existing.exists()) break;
+    code = generateInviteCode();
+  }
+
+  await setDoc(doc(db, 'studentInvites', code), {
+    code,
+    boundEmail: cleanEmail,
+    ...(cleanStudentName ? { studentName: cleanStudentName } : {}),
+    ...(cleanCohort ? { cohort: cleanCohort } : {}),
+    status: 'active',
+    createdByUid: actor.uid,
+    createdByName: actor.name.slice(0, 120),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await logAuditEvent(
+    actor,
+    'ISSUE_ACCESS_PASS',
+    `Issued one-time student access pass ${code}${cleanEmail ? ` locked to ${cleanEmail}` : ' (single-use)'}${cleanStudentName ? ` for ${cleanStudentName}` : ''}.`
+  );
+
+  return {
+    code,
+    boundEmail: cleanEmail || undefined,
+    studentName: cleanStudentName || undefined,
+    cohort: cleanCohort || undefined,
+    status: 'active',
+    createdByUid: actor.uid,
+    createdByName: actor.name,
+    createdAtIso: new Date().toISOString(),
+  };
+}
+
+export async function revokeStudentInvite(actor: StaffActor, code: string): Promise<void> {
+  const cleanCode = code.trim().toUpperCase();
+  if (!INVITE_CODE_REGEX.test(cleanCode)) {
+    throw new Error('Invalid access pass code.');
+  }
+  await updateDoc(doc(db, 'studentInvites', cleanCode), {
+    status: 'revoked',
+    updatedAt: serverTimestamp(),
+  });
+  await logAuditEvent(actor, 'REVOKE_ACCESS_PASS', `Revoked unused student access pass ${cleanCode}.`);
+}
+
+export async function convertLeadToStudent(
+  actor: StaffActor,
+  target: UserProfile,
+  cohort?: string
+): Promise<void> {
+  const cleanCohort = (cohort ?? target.cohort).trim().slice(0, 60) || 'Hyderabad Cohort 2026';
+  await updateDoc(doc(db, 'users', target.uid), {
+    role: 'student',
+    requestedRole: 'student',
+    approvalStatus: 'approved',
+    approvedBy: actor.uid,
+    cohort: cleanCohort,
+    updatedAt: serverTimestamp(),
+  });
+  await logAuditEvent(
+    actor,
+    'CONVERT_LEAD_TO_STUDENT',
+    `Converted Lead (Free Demo) ${target.email} into an enrolled Student in "${cleanCohort}". Full 12-week program unlocked.`,
+    { uid: target.uid, name: target.fullName }
+  );
 }
 
 export async function approveUserProfile(
@@ -522,8 +658,18 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
       const createdAtIso = d.createdAt?.toDate?.()?.toISOString?.() || undefined;
       const updatedAtIso = d.updatedAt?.toDate?.()?.toISOString?.() || createdAtIso;
       const lastActiveAtIso = d.lastActiveAt?.toDate?.()?.toISOString?.() || updatedAtIso;
-      const storedRole = d.role === 'admin' || d.role === 'trainer' ? 'admin' : 'student';
-      const requestedRole = d.requestedRole === 'admin' || storedRole === 'admin' ? 'admin' : 'student';
+      const storedRole: UserRole =
+        d.role === 'admin' || d.role === 'trainer'
+          ? 'admin'
+          : d.role === 'lead'
+          ? 'lead'
+          : 'student';
+      const requestedRole: UserRole =
+        d.requestedRole === 'admin' || storedRole === 'admin'
+          ? 'admin'
+          : d.requestedRole === 'lead' || storedRole === 'lead'
+          ? 'lead'
+          : 'student';
       const approvalStatus: ApprovalStatus = (d.approvalStatus as ApprovalStatus) || 'approved';
 
       const profile: UserProfile = {
@@ -544,6 +690,7 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
         cohort: String(d.cohort || ''),
         targetRole: String(d.targetRole || ''),
         onboardingComplete: Boolean(d.onboardingComplete),
+        accessCode: d.accessCode ? String(d.accessCode) : undefined,
         createdAtIso,
         updatedAtIso,
         lastActiveAtIso,
@@ -570,6 +717,8 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
       let passedCount = 0;
       let finalExamScore: number | null = null;
       let finalExamCrit: number | null = null;
+      let demoCompletedCount = 0;
+      let demoScoreSum = 0;
 
       cwSnap.forEach((c) => {
         const cd = c.data();
@@ -592,7 +741,13 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
           gradedCount += 1;
           if (acc >= MIN_PASS_ACCURACY_TO_UNLOCK) passedCount += 1;
         }
+        if ((DEMO_CASE_IDS as readonly string[]).includes(c.id) && status === 'graded') {
+          demoCompletedCount += 1;
+          demoScoreSum += acc;
+        }
       });
+      const demoAvgScore =
+        demoCompletedCount > 0 ? Math.round(demoScoreSum / demoCompletedCount) : null;
 
       const { unlockedWeek, weekProgress } = computeWeekUnlockStatus(
         cwMap,
@@ -607,7 +762,12 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
 
       const activeWeekInfo = weekProgress[unlockedWeek];
       let stuckLabel = '12-Week Task & 2 Projects completed';
-      if (approvalStatus === 'pending') {
+      if (storedRole === 'lead') {
+        stuckLabel =
+          demoCompletedCount >= DEMO_CASE_IDS.length
+            ? `Demo Complete (${demoCompletedCount}/${DEMO_CASE_IDS.length}) · Ready to convert`
+            : `Free Demo · ${demoCompletedCount}/${DEMO_CASE_IDS.length} cases graded`;
+      } else if (approvalStatus === 'pending') {
         stuckLabel = 'Waiting for approval';
       } else if (reviewsMap[uDoc.id]?.completionStatus === 'completed') {
         stuckLabel = 'Completed & Signed Off';
@@ -690,6 +850,8 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
         review: reviewsMap[uDoc.id] || null,
         remindersSent: remindersByStudent[uDoc.id]?.total || 0,
         unreadReminders: remindersByStudent[uDoc.id]?.unread || 0,
+        demoCompletedCount,
+        demoAvgScore,
       });
       })
     );
@@ -767,12 +929,13 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
   }
 
   const primaryLower = PRIMARY_ADMIN_EMAIL.toLowerCase();
-  const [usersSnap, adminsSnap, saSnap, reviewsSnap, remindersSnap] = await Promise.all([
+  const [usersSnap, adminsSnap, saSnap, reviewsSnap, remindersSnap, invitesSnap] = await Promise.all([
     getDocs(query(collection(db, 'users'), limit(1000))),
     getDocs(query(collection(db, 'admins'), limit(200))),
     getDocs(query(collection(db, 'superAdmins'), limit(20))),
     getDocs(query(collection(db, 'trainerReviews'), limit(1000))),
     getDocs(query(collection(db, 'reminders'), limit(1000))),
+    getDocs(query(collection(db, 'studentInvites'), limit(1000))),
   ]);
 
   const childRefs: DocumentReference[] = [];
@@ -785,6 +948,7 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
     superAdmins: 0,
     trainerReviews: 0,
     reminders: 0,
+    studentInvites: 0,
   };
 
   const targetUserDocs = usersSnap.docs.filter(
@@ -838,6 +1002,11 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
     topLevelRefs.push(d.ref);
   });
 
+  invitesSnap.forEach((d) => {
+    summary.studentInvites += 1;
+    topLevelRefs.push(d.ref);
+  });
+
   return { summary, childRefs, topLevelRefs };
 }
 
@@ -866,7 +1035,7 @@ export async function runCleanSlateReset(actor: StaffActor): Promise<CleanSlateS
   await logAuditEvent(
     actor,
     'CLEAN_SLATE_RESET',
-    `Cleared ${summary.users} non-primary user(s), ${summary.caseWorkDocs} case doc(s), ${summary.workspaceDocs} workspace doc(s), ${summary.admins} admin(s), ${summary.superAdmins} seat #2 record(s), ${summary.trainerReviews} review(s), and ${summary.reminders} reminder(s). Primary Super Admin preserved.`
+    `Cleared ${summary.users} non-primary user(s), ${summary.caseWorkDocs} case doc(s), ${summary.workspaceDocs} workspace doc(s), ${summary.admins} admin(s), ${summary.superAdmins} seat #2 record(s), ${summary.trainerReviews} review(s), ${summary.reminders} reminder(s), and ${summary.studentInvites} access pass(es). Primary Super Admin preserved.`
   );
 
   return summary;
