@@ -607,3 +607,13 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+export function safeSerializeJson(value: unknown, maxLength: number): string {
+  const serialized = JSON.stringify(value);
+  if (serialized.length > maxLength) {
+    throw new Error(
+      `Data exceeds the ${Math.round(maxLength / 1000)} KB storage limit (${Math.round(serialized.length / 1000)} KB). Please shorten long text fields and try again.`
+    );
+  }
+  return serialized;
+}
