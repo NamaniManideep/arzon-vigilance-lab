@@ -245,7 +245,7 @@ export function OrgAdminPortal() {
 
   const filteredLeads = useMemo(() => {
     const q = leadSearch.trim().toLowerCase();
-    return leadRows.filter((r) => {
+    const list = leadRows.filter((r) => {
       if (leadFilter === 'complete' && r.demoCompletedCount < DEMO_CASE_IDS.length) return false;
       if (leadFilter === 'in_progress' && (r.demoCompletedCount === 0 || r.demoCompletedCount >= DEMO_CASE_IDS.length)) return false;
       if (leadFilter === 'not_started' && r.demoCompletedCount > 0) return false;
@@ -258,6 +258,11 @@ export function OrgAdminPortal() {
         (r.profile.city || '').toLowerCase().includes(q) ||
         r.profile.cohort.toLowerCase().includes(q)
       );
+    });
+    return [...list].sort((a, b) => {
+      const aReq = a.profile.requestedRole === 'student' && a.profile.approvalStatus === 'pending' ? 1 : 0;
+      const bReq = b.profile.requestedRole === 'student' && b.profile.approvalStatus === 'pending' ? 1 : 0;
+      return bReq - aReq;
     });
   }, [leadRows, leadSearch, leadFilter]);
 
@@ -289,8 +294,9 @@ export function OrgAdminPortal() {
   const handleExportContactsCsv = () => {
     const csvCell = (val: string | number | undefined | null) => {
       const s = String(val ?? '');
-      // Prevent spreadsheet formula execution on untrusted strings
-      const safe = /^[=@\t\r]/.test(s) ? `'${s}` : s;
+      // Prevent spreadsheet formula execution on untrusted strings (preserve valid phone numbers starting with '+')
+      const isPhoneLike = /^\+?[\d\s()-]{7,20}$/.test(s.trim());
+      const safe = !isPhoneLike && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
       return `"${safe.replace(/"/g, '""')}"`;
     };
     const header = [
@@ -321,12 +327,16 @@ export function OrgAdminPortal() {
         r.profile.city || '',
         r.profile.cohort,
         r.profile.targetRole,
-        `Demo ${r.demoCompletedCount}/${DEMO_CASE_IDS.length}`,
+        r.profile.requestedRole === 'student' && r.profile.approvalStatus === 'pending'
+          ? `Upgrade Pending (Demo ${r.demoCompletedCount}/${DEMO_CASE_IDS.length})`
+          : `Demo ${r.demoCompletedCount}/${DEMO_CASE_IDS.length}`,
         r.demoAvgScore ?? 0,
         r.demoCompletedCount,
         r.lastActiveIso ? r.lastActiveIso.slice(0, 10) : '',
       ]),
-      ...pendingStudents.map((u) => [
+      ...pendingStudents
+        .filter((u) => u.role !== 'lead')
+        .map((u) => [
         u.fullName,
         u.email,
         u.mobileNumber || '',
@@ -412,7 +422,13 @@ export function OrgAdminPortal() {
     setBusy(true);
     try {
       await approveUserProfile(actor, target, approveAs);
-      showToast(`Approved ${target.fullName} as ${approveAs === 'admin' ? 'Admin (incl. Trainer)' : 'Student'}`);
+      showToast(
+        approveAs === 'admin'
+          ? `Approved ${target.fullName} as Admin (incl. Trainer)`
+          : target.role === 'lead'
+          ? `Upgraded ${target.fullName} from Free Demo to Student — full program unlocked!`
+          : `Approved ${target.fullName} as Student`
+      );
       await refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to approve request.');
@@ -426,7 +442,11 @@ export function OrgAdminPortal() {
     setBusy(true);
     try {
       await rejectUserProfile(actor, target);
-      showToast(`Declined request for ${target.fullName}`);
+      showToast(
+        target.role === 'lead'
+          ? `Declined upgrade request for ${target.fullName} — account stays in Free Demo mode.`
+          : `Declined request for ${target.fullName}`
+      );
       await refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to decline request.');
@@ -442,7 +462,7 @@ export function OrgAdminPortal() {
       await setDoc(doc(db, 'trainerReviews', active.profile.uid), {
         studentUid: active.profile.uid,
         trainerUid: firebaseUser.uid,
-        vivaScore: Math.max(0, Math.min(15, Number(vivaScore))),
+        vivaScore: Math.max(0, Math.min(15, Number(vivaScore) || 0)),
         notes: vivaNotes.slice(0, 4000),
         completionStatus,
         updatedAt: serverTimestamp(),
@@ -823,53 +843,68 @@ export function OrgAdminPortal() {
               <p className="p-6 text-xs text-[#7A8597] text-center">No pending Student requests right now.</p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
-                {pendingStudents.map((u) => (
-                  <div key={u.uid} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-[#F3F6FA]">{u.fullName}</p>
-                      <p className="text-xs text-[#A3ADBC] flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5">
-                        <span className="inline-flex items-center gap-1">
-                          <Mail className="w-3 h-3 text-[#38BDF8]" />
-                          {u.email}
-                        </span>
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Phone className="w-3 h-3 text-[#34D399]" />
-                          {u.mobileNumber || 'Not provided'}
-                        </span>
-                      </p>
-                      <p className="text-[11px] text-[#7A8597] mt-0.5">
-                        {u.degree}
-                        {u.graduationYear ? ` (${u.graduationYear})` : ''}
-                        {u.collegeName ? ` · ${u.collegeName}` : ''}
-                        {u.city ? ` · ${u.city}` : ''} · {u.cohort} · Target role: {u.targetRole}
-                      </p>
-                      {u.accessCode && (
-                        <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[11px] font-mono font-semibold text-[#7DD3FC]">
-                          <KeyRound className="w-3 h-3 shrink-0" />
-                          Verified Pass: {u.accessCode}
+                {pendingStudents.map((u) => {
+                  const isDemoUpgrade = u.role === 'lead';
+                  return (
+                    <div
+                      key={u.uid}
+                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isDemoUpgrade ? 'bg-[#F59E0B]/[0.05]' : ''
+                      }`}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-[#F3F6FA]">{u.fullName}</p>
+                          {isDemoUpgrade && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-[#F59E0B]/15 border border-[#FBBF24]/40 text-[#FDE68A]">
+                              Demo → Student Upgrade
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#A3ADBC] flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5">
+                          <span className="inline-flex items-center gap-1">
+                            <Mail className="w-3 h-3 text-[#38BDF8]" />
+                            {u.email}
+                          </span>
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Phone className="w-3 h-3 text-[#34D399]" />
+                            {u.mobileNumber || 'Not provided'}
+                          </span>
                         </p>
-                      )}
+                        <p className="text-[11px] text-[#7A8597] mt-0.5">
+                          {u.degree}
+                          {u.graduationYear ? ` (${u.graduationYear})` : ''}
+                          {u.collegeName ? ` · ${u.collegeName}` : ''}
+                          {u.city ? ` · ${u.city}` : ''} · {u.cohort} · Target role: {u.targetRole}
+                        </p>
+                        {u.accessCode && (
+                          <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[11px] font-mono font-semibold text-[#7DD3FC]">
+                            <KeyRound className="w-3 h-3 shrink-0" />
+                            Verified Pass: {u.accessCode}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleReject(u)}
+                          className="btn-tactile px-3 py-1.5 text-xs font-medium text-[#FB7185] bg-[#0F1114] border border-[#FB7185]/30 rounded-lg hover:bg-[#FB7185]/10 cursor-pointer"
+                        >
+                          {isDemoUpgrade ? 'Decline Upgrade' : 'Reject'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleApprove(u, 'student')}
+                          className="btn-tactile px-3.5 py-1.5 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer"
+                        >
+                          {isDemoUpgrade ? 'Approve & Unlock Student' : 'Approve Student'}
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleReject(u)}
-                        className="btn-tactile px-3 py-1.5 text-xs font-medium text-[#FB7185] bg-[#0F1114] border border-[#FB7185]/30 rounded-lg hover:bg-[#FB7185]/10 cursor-pointer"
-                      >
-                        Reject
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleApprove(u, 'student')}
-                        className="btn-tactile px-3.5 py-1.5 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer"
-                      >
-                        Approve Student
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1003,13 +1038,36 @@ export function OrgAdminPortal() {
                 ) : (
                   filteredLeads.map((r) => {
                     const demoDone = r.demoCompletedCount >= DEMO_CASE_IDS.length;
+                    const upgradeRequested =
+                      r.profile.requestedRole === 'student' &&
+                      r.profile.approvalStatus === 'pending';
                     return (
-                      <tr key={r.profile.uid} className="hover:bg-[#1E232B]/55">
+                      <tr
+                        key={r.profile.uid}
+                        className={
+                          upgradeRequested
+                            ? 'bg-[#F59E0B]/[0.06] hover:bg-[#F59E0B]/[0.1]'
+                            : 'hover:bg-[#1E232B]/55'
+                        }
+                      >
                         <td className="py-3.5 px-4">
-                          <p className="font-semibold text-[#F3F6FA]">{r.profile.fullName}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-[#F3F6FA]">{r.profile.fullName}</p>
+                            {upgradeRequested && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#F59E0B]/15 border border-[#FBBF24]/40 text-[#FDE68A]">
+                                Upgrade Requested
+                              </span>
+                            )}
+                          </div>
+                          {r.profile.accessCode && (
+                            <p className="text-[10px] font-mono text-[#7DD3FC] mt-0.5 inline-flex items-center gap-1">
+                              <KeyRound className="w-2.5 h-2.5 shrink-0" />
+                              Verified Pass: {r.profile.accessCode}
+                            </p>
+                          )}
                           <a
                             href={`mailto:${r.profile.email}`}
-                            className="text-[11px] text-[#A3ADBC] hover:text-[#38BDF8] inline-flex items-center gap-1 mt-0.5"
+                            className="text-[11px] text-[#A3ADBC] hover:text-[#38BDF8] inline-flex items-center gap-1 mt-0.5 block"
                           >
                             <Mail className="w-3 h-3 text-[#38BDF8] shrink-0" />
                             {r.profile.email}

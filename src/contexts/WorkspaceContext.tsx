@@ -22,6 +22,8 @@ import {
 } from '../data/literatureAndQuiz';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  computeLiteraturePoints,
+  computeOpsPoints,
   computeWeekUnlockStatus,
   createBlankIcsrPayload,
   gradeIcsrSubmission,
@@ -90,7 +92,14 @@ interface WorkspaceContextValue {
   saveLiterature: (next: LiteratureWorkspaceState) => Promise<void>;
   saveOps: (next: OpsQualityWorkspaceState) => Promise<void>;
   saveAssessment: (next: AssessmentWorkspaceState) => Promise<void>;
-  promoteLitToCase: (abstractId: string, title: string, abstractText: string, drug?: string, event?: string) => Promise<void>;
+  promoteLitToCase: (
+    abstractId: string,
+    title: string,
+    abstractText: string,
+    drug?: string,
+    event?: string,
+    targetCaseId?: string
+  ) => Promise<void>;
   unlockedWeek: number;
   weekProgress: Record<number, WeekUnlockProgress>;
   requiredCasesPerWeek: number;
@@ -143,6 +152,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !uid || !onboardingComplete || !isApproved) {
+      setCaseWorks({});
+      setLiterature(DEFAULT_LIT_STATE);
+      setOps(DEFAULT_OPS_STATE);
+      setAssessment(DEFAULT_ASSESSMENT_STATE);
+      setTrainerReview(null);
+      setReminders([]);
+      setSaveStatus('');
       setLoading(false);
       return;
     }
@@ -297,13 +313,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const saveCaseWork = useCallback(
     async (caseId: string, payload: IcsrPayload, submitForGrade = false): Promise<CaseWorkRecord> => {
       if (!uid) throw new Error('Not authenticated');
+      const spec = SYNTHETIC_CASES.find((c) => c.id === caseId);
+      if (!spec) {
+        throw new Error(`Unknown case ID: ${caseId}`);
+      }
       if (isLead && !(DEMO_CASE_IDS as readonly string[]).includes(caseId)) {
         throw new Error('This case is locked in Free Demo mode. Enroll to unlock all 33 cases.');
       }
-      const spec = SYNTHETIC_CASES.find((c) => c.id === caseId) || SYNTHETIC_CASES[0];
+      if (!isLead && !isTrainer) {
+        const { weekProgress: wp } = computeWeekUnlockStatus(
+          caseWorks,
+          SYNTHETIC_CASES,
+          false,
+          profile?.unlockedWeekOverride
+        );
+        if (!wp[spec.weekNumber]?.unlocked) {
+          throw new Error(`Week ${spec.weekNumber} is locked. Complete the previous week first.`);
+        }
+      }
       const grade = gradeIcsrSubmission(spec, payload);
       const isFinalExam = Boolean(spec.isFinalExam);
       const existing = caseWorks[caseId];
+      if (isFinalExam && existing?.status === 'graded' && !isTrainer) {
+        throw new Error(
+          'Your Final Exam case is already graded and locked. Contact an administrator if a reset is required.'
+        );
+      }
       const status: 'draft' | 'submitted' | 'graded' = submitForGrade ? 'graded' : existing?.status === 'graded' ? 'graded' : 'draft';
       const serialized = safeSerializeJson({ payload, grade }, 59500);
       const path = `users/${uid}/caseWork/${caseId}`;
@@ -352,12 +387,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       showSaved(submitForGrade ? `Graded (${grade.accuracyScore}%)` : 'Draft saved');
       return record;
     },
-    [uid, isLead, caseWorks, showSaved, touchActivity]
+    [uid, isLead, isTrainer, profile?.unlockedWeekOverride, caseWorks, showSaved, touchActivity]
   );
 
   const saveLiterature = useCallback(
     async (next: LiteratureWorkspaceState) => {
       if (!uid) return;
+      if (isLead) {
+        throw new Error('Project 1 (Literature Desk) is locked in Free Demo mode. Enroll to save screenings.');
+      }
       const screenedCount = Object.values(next.screenings).filter((s) => s.decision !== 'unscreened').length;
       const includedCount = Object.values(next.screenings).filter((s) => s.decision === 'include' || s.decision === 'escalate').length;
       const serialized = safeSerializeJson(next, 59500);
@@ -388,12 +426,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, path);
       }
     },
-    [uid, showSaved, touchActivity]
+    [uid, isLead, showSaved, touchActivity]
   );
 
   const saveOps = useCallback(
     async (next: OpsQualityWorkspaceState) => {
       if (!uid) return;
+      if (isLead) {
+        throw new Error('Project 2 (PV Ops & Quality Desk) is locked in Free Demo mode. Enroll to save updates.');
+      }
       const serialized = safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/ops`;
       try {
@@ -422,7 +463,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, path);
       }
     },
-    [uid, showSaved, touchActivity]
+    [uid, isLead, showSaved, touchActivity]
   );
 
   const saveAssessment = useCallback(
@@ -460,15 +501,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const promoteLitToCase = useCallback(
-    async (abstractId: string, title: string, abstractText: string, drug?: string, event?: string) => {
-      // Pre-populate a practice case note into PV-CASE-101 or keep note inside literature screening
-      const targetSpec = SYNTHETIC_CASES[0];
-      const existingPayload = caseWorks[targetSpec.id]?.payload || createBlankIcsrPayload(targetSpec);
-      const updated = {
-        ...existingPayload,
-        validityNote: `${existingPayload.validityNote ? existingPayload.validityNote + '\n' : ''}Promoted from Literature ${abstractId}: ${title} (${drug || 'suspect drug'} / ${event || 'event'}). Abstract excerpt: ${abstractText.slice(0, 140)}...`,
-      };
-      await saveCaseWork(targetSpec.id, updated, false);
+    async (
+      abstractId: string,
+      title: string,
+      abstractText: string,
+      drug?: string,
+      event?: string,
+      targetCaseId?: string
+    ) => {
+      if (isLead) return;
+      const targetSpec = targetCaseId
+        ? SYNTHETIC_CASES.find((c) => c.id === targetCaseId)
+        : undefined;
+      const shouldAppendToCase = Boolean(
+        targetSpec && (!targetSpec.isFinalExam || caseWorks[targetSpec.id]?.status !== 'graded' || isTrainer)
+      );
+      if (targetSpec && shouldAppendToCase) {
+        const existingPayload = caseWorks[targetSpec.id]?.payload || createBlankIcsrPayload(targetSpec);
+        const marker = `Promoted from Literature ${abstractId}:`;
+        if (!existingPayload.validityNote.includes(marker)) {
+          const updated = {
+            ...existingPayload,
+            validityNote: `${existingPayload.validityNote ? existingPayload.validityNote + '\n' : ''}${marker} ${title} (${drug || 'suspect drug'} / ${event || 'event'}). Abstract excerpt: ${abstractText.slice(0, 140)}...`,
+          };
+          await saveCaseWork(targetSpec.id, updated, false);
+        }
+      }
       const nextLit: LiteratureWorkspaceState = {
         ...literature,
         screenings: {
@@ -483,14 +541,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               extractionSummary: '',
               escalationNote: '',
             }),
-            decision: 'include',
-            promotedCaseId: targetSpec.id,
+            decision: literature.screenings[abstractId]?.decision === 'escalate' ? 'escalate' : 'include',
+            ...(targetSpec ? { promotedCaseId: targetSpec.id } : {}),
           },
         },
       };
       await saveLiterature(nextLit);
     },
-    [caseWorks, literature, saveCaseWork, saveLiterature]
+    [isLead, isTrainer, caseWorks, literature, saveCaseWork, saveLiterature]
   );
 
   const computeWeightedProgress = useCallback(() => {
@@ -515,24 +573,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const icsr = Math.min(35, Math.round((icsrRaw / 100) * 35));
 
     // 3. Literature Surveillance (15%)
-    const screened = Object.values(literature.screenings).filter((s) => s.decision !== 'unscreened');
-    const correctLit = screened.filter((s) => {
-      const ref = LITERATURE_ABSTRACTS.find((a) => a.id === s.abstractId);
-      return ref && ref.goldDecision === s.decision;
-    }).length;
-    const litCoverage = Math.min(1, screened.length / Math.max(1, LITERATURE_ABSTRACTS.length));
-    const litAccuracy = screened.length > 0 ? correctLit / screened.length : 0;
-    const literaturePts = Math.min(15, Math.round(litCoverage * (0.4 + 0.6 * litAccuracy) * 15));
+    const literaturePts = computeLiteraturePoints(literature.screenings, LITERATURE_ABSTRACTS);
 
     // 4. PV Operations & Quality Desk (20%)
-    const reconciledCount = ops.reconciliation.filter((r) => r.reconciled).length;
-    const resolvedQc = ops.qcErrors.filter((q) => q.status !== 'Open').length;
-    const opsRatio =
-      (Math.min(1, reconciledCount / Math.max(1, ops.reconciliation.length)) * 0.3) +
-      (Math.min(1, resolvedQc / Math.max(1, ops.qcErrors.length)) * 0.25) +
-      (Math.min(1, ops.capas.length / 2) * 0.25) +
-      (ops.handoverNotes.trim().length > 40 ? 0.2 : 0);
-    const opsPts = Math.min(20, Math.round(opsRatio * 20));
+    const opsPts = computeOpsPoints(ops);
 
     // 5. Technical Viva & Documentation (15%)
     const vivaSelfChecked = Object.values(assessment.vivaSelfChecks).filter(Boolean).length;

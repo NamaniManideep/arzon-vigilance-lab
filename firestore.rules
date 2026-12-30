@@ -245,7 +245,7 @@ service cloud.firestore {
         isApprovedAdmin() ||
         (existing().status == 'active' && (
           existing().boundEmail == '' ||
-          existing().boundEmail == request.auth.token.email.lower()
+          (request.auth.token.email is string && existing().boundEmail == request.auth.token.email.lower())
         ))
       );
       allow list: if isApprovedAdmin();
@@ -275,8 +275,9 @@ service cloud.firestore {
           // Verified Student atomically redeems their matching pass alongside creating users/{uid}
           (existing().status == 'active'
             && incoming().status == 'redeemed'
-            && (existing().boundEmail == '' || existing().boundEmail == request.auth.token.email.lower())
+            && (existing().boundEmail == '' || (request.auth.token.email is string && existing().boundEmail == request.auth.token.email.lower()))
             && incoming().redeemedByUid == request.auth.uid
+            && request.auth.token.email is string
             && incoming().redeemedByEmail == request.auth.token.email.lower()
             && incoming().redeemedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'redeemedByUid', 'redeemedByEmail', 'redeemedAt', 'updatedAt'])
@@ -291,7 +292,8 @@ service cloud.firestore {
       allow list: if isApprovedAdmin();
       allow create: if isVerified() && isValidId(userId) && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().email == request.auth.token.email
+        && request.auth.token.email is string
+        && incoming().email.lower() == request.auth.token.email.lower()
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -319,7 +321,7 @@ service cloud.firestore {
                 && isValidInviteCode(incoming().accessCode)
                 && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'active'
                 && (get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == ''
-                    || get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == request.auth.token.email.lower())
+                    || (request.auth.token.email is string && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == request.auth.token.email.lower()))
                 && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'redeemed'
                 && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.redeemedByUid == request.auth.uid)
               || incoming().requestedRole == 'admin'
@@ -331,16 +333,36 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Owner updates own non-privilege profile fields + heartbeat (role, requestedRole & accessCode permanently locked)
+          // Owner updates own non-privilege profile fields + heartbeat (role, requestedRole, accessCode, approvalStatus & isSuperAdmin strictly locked)
           (isOwner(userId)
             && incoming().email == existing().email
             && incoming().role == existing().role
-            && (!('requestedRole' in existing()) || incoming().requestedRole == existing().requestedRole)
-            && (!('accessCode' in existing()) || incoming().accessCode == existing().accessCode)
-            && (!('approvalStatus' in existing()) || incoming().approvalStatus == existing().approvalStatus)
-            && (!('isSuperAdmin' in existing()) || incoming().isSuperAdmin == existing().isSuperAdmin)
+            && incoming().get('requestedRole', null) == existing().get('requestedRole', null)
+            && incoming().get('accessCode', null) == existing().get('accessCode', null)
+            && incoming().get('approvalStatus', null) == existing().get('approvalStatus', null)
+            && incoming().get('isSuperAdmin', null) == existing().get('isSuperAdmin', null)
             && (!('lastActiveAt' in incoming()) || incoming().lastActiveAt == request.time)
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobileNumber', 'degree', 'collegeName', 'graduationYear', 'city', 'cohort', 'targetRole', 'departmentTitle', 'onboardingComplete', 'lastActiveAt', 'updatedAt'])) ||
+          // Demo Lead submits a Student upgrade request (stays role == 'lead' until Admin approves; optional one-time pass)
+          (isOwner(userId)
+            && existing().role == 'lead'
+            && incoming().email == existing().email
+            && incoming().role == 'lead'
+            && incoming().requestedRole == 'student'
+            && incoming().approvalStatus == 'pending'
+            && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['requestedRole', 'approvalStatus', 'accessCode', 'cohort', 'mobileNumber', 'updatedAt'])
+            && (
+              !('accessCode' in incoming()) ||
+              ('accessCode' in existing() && incoming().accessCode == existing().accessCode) ||
+              ((!('accessCode' in existing()) || existing().get('approvalStatus', 'approved') == 'approved')
+                && isValidInviteCode(incoming().accessCode)
+                && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'active'
+                && (get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == ''
+                    || (request.auth.token.email is string && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == request.auth.token.email.lower()))
+                && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'redeemed'
+                && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.redeemedByUid == request.auth.uid)
+            )) ||
           // Super Admin has full approval, role, Super Admin seat, and override authority
           (isSuperAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'cohort', 'targetRole', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'updatedAt'])) ||
@@ -352,6 +374,14 @@ service cloud.firestore {
             && incoming().approvalStatus == 'approved'
             && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'approvalStatus', 'approvedBy', 'cohort', 'updatedAt'])) ||
+          // Approved Admin (incl. Trainers) can decline a Lead's upgrade request (returns to active Free Demo Lead)
+          (isApprovedAdmin()
+            && existing().role == 'lead'
+            && incoming().role == 'lead'
+            && incoming().requestedRole == 'lead'
+            && incoming().approvalStatus == 'approved'
+            && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['requestedRole', 'approvalStatus', 'approvedBy', 'updatedAt'])) ||
           // Approved Admin (incl. Trainers) can approve/reject Students and manage student mentoring overrides (NOT Admin approvals or Super Admin seats)
           (isApprovedAdmin()
             && existing().role == 'student'
@@ -369,7 +399,8 @@ service cloud.firestore {
         allow list: if isOwner(userId) || isApprovedAdmin();
         allow create: if isVerified() && isValidId(userId) && isValidId(caseId)
           && (
-            (isOwner(userId) && isApprovedStudent(userId)) ||
+            (isOwner(userId) && isApprovedStudent(userId)
+              && (caseId == 'PV-FINAL-EXAM' ? incoming().isFinalExam == true : incoming().isFinalExam == false)) ||
             (isOwner(userId) && isLead(userId) && isDemoCaseId(caseId) && incoming().isFinalExam == false) ||
             isApprovedAdmin()
           )

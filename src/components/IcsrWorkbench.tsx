@@ -82,7 +82,7 @@ export function IcsrWorkbench({
   onSelectCase: (id: string) => void;
   onOpenLibrary?: () => void;
 }) {
-  const { isLead } = useAuth();
+  const { isLead, isTrainer } = useAuth();
   const {
     caseWorks,
     saveCaseWork,
@@ -101,6 +101,9 @@ export function IcsrWorkbench({
     [selectedCaseId]
   );
   const activeUnlocked = isCaseUnlocked(activeCase.id);
+  const isFinalExamLocked = Boolean(
+    activeCase.isFinalExam && caseWorks[activeCase.id]?.status === 'graded' && !isTrainer
+  );
   const nextCaseId = getNextUnlockedCaseId(activeCase.id);
   const activeWeekInfo = weekProgress[unlockedWeek];
   const currentCaseWeekInfo = weekProgress[activeCase.weekNumber];
@@ -114,6 +117,7 @@ export function IcsrWorkbench({
     caseWorks[activeCase.id]?.grade
   );
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [showXml, setShowXml] = useState(false);
   const [dirty, setDirty] = useState(false);
 
@@ -122,6 +126,7 @@ export function IcsrWorkbench({
     setPayload(saved?.payload || createBlankIcsrPayload(activeCase));
     setGrade(saved?.grade);
     setDirty(false);
+    setSaveError('');
     setShowXml(false);
     setWorkTab('validity');
   }, [activeCase.id]);
@@ -154,8 +159,9 @@ export function IcsrWorkbench({
   const naranjo = useMemo(() => computeNaranjoScore(payload.naranjoAnswers), [payload.naranjoAnswers]);
 
   const handleSave = async (submitForGrade = false) => {
-    if (!activeUnlocked) return;
+    if (!activeUnlocked || isFinalExamLocked) return;
     setSaving(true);
+    setSaveError('');
     try {
       const rec = await saveCaseWork(
         activeCase.id,
@@ -165,6 +171,12 @@ export function IcsrWorkbench({
       setGrade(rec.grade);
       setDirty(false);
       if (submitForGrade) setWorkTab('qc');
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save your case right now. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
@@ -181,7 +193,7 @@ export function IcsrWorkbench({
       .filter((e) => e.date || e.event)
       .map((e) => `${e.date || '[date]'}: ${e.event || '[clinical event]'}`)
       .join(' ');
-    const draft = `This ${activeCase.channel} report concerns a ${payload.patientAge || '[age]'}-year-old ${payload.patientSex || '[sex]'} patient (initials: ${payload.patientInitials || '[initials]'}) from ${payload.adminCountry || activeCase.country} with relevant medical history of ${payload.medicalHistory || '[medical history / none reported]'}. The patient received ${payload.suspectDrugName || '[suspect drug]'} (${payload.suspectActiveIngredient || '[active]'}, ${payload.suspectDose || '[dose]'}, ${payload.suspectRoute}) starting on ${payload.drugStartDate || '[start date]'} for ${payload.suspectIndication || '[indication]'}. Concomitant medications included ${payload.concomitantMeds || '[none / concomitant drugs]'}. On ${payload.eventOnsetDate || '[onset date]'}, the patient experienced ${payload.eventVerbatim || payload.meddraPt || '[adverse event]'}. Relevant investigations: ${payload.labTestsSummary || '[key lab values]'}. Action taken: ${payload.actionTaken || '[action taken]'}. ${chronoLines ? `Chronology notes: ${chronoLines}. ` : ''}Outcome: ${payload.eventOutcome || '[outcome]'}. Seriousness was assessed as ${payload.isSerious === 'yes' ? `Serious (${payload.seriousnessCriteria.join(', ')})` : 'Non-Serious'} and expectedness as ${payload.expectedness || '[expectedness]'}.`;
+    const draft = `This ${activeCase.channel} report concerns a ${payload.patientAge || '[age]'}-year-old ${payload.patientSex || '[sex]'} patient (initials: ${payload.patientInitials || '[initials]'}) from ${payload.adminCountry || activeCase.country} with relevant medical history of ${payload.medicalHistory || '[medical history / none reported]'}. The patient received ${payload.suspectDrugName || '[suspect drug]'} (${payload.suspectActiveIngredient || '[active]'}, ${payload.suspectDose || '[dose]'}, ${payload.suspectRoute}) starting on ${payload.drugStartDate || '[start date]'} for ${payload.suspectIndication || '[indication]'}. Concomitant medications included ${payload.concomitantMeds || '[none / concomitant drugs]'}. On ${payload.eventOnsetDate || '[onset date]'}, the patient experienced ${payload.eventVerbatim || payload.meddraPt || '[adverse event]'}. Relevant investigations: ${payload.labTestsSummary || '[key lab values]'}. Action taken: ${payload.actionTaken || '[action taken]'}. ${chronoLines ? `Chronology notes: ${chronoLines}. ` : ''}Outcome: ${payload.eventOutcome || '[outcome]'}. Seriousness was assessed as ${payload.isSerious === 'yes' ? `Serious (${payload.seriousnessCriteria.join(', ')})` : payload.isSerious === 'no' ? 'Non-Serious' : '[seriousness]'} and expectedness as ${payload.expectedness || '[expectedness]'}.`;
     update('narrative', draft);
   };
 
@@ -250,7 +262,7 @@ export function IcsrWorkbench({
           <button
             type="button"
             onClick={handleReset}
-            disabled={!activeUnlocked}
+            disabled={!activeUnlocked || isFinalExamLocked}
             className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-white/25 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -259,7 +271,7 @@ export function IcsrWorkbench({
           <button
             type="button"
             onClick={() => handleSave(false)}
-            disabled={saving || !activeUnlocked}
+            disabled={saving || !activeUnlocked || isFinalExamLocked}
             className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#1E232B] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Save className="w-3.5 h-3.5" />
@@ -268,11 +280,11 @@ export function IcsrWorkbench({
           <button
             type="button"
             onClick={() => handleSave(true)}
-            disabled={saving || !activeUnlocked}
+            disabled={saving || !activeUnlocked || isFinalExamLocked}
             className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            Submit &amp; Grade
+            {isFinalExamLocked ? 'Exam Locked' : 'Submit & Grade'}
           </button>
           {nextCaseId !== activeCase.id && (
             <button
@@ -287,6 +299,28 @@ export function IcsrWorkbench({
           )}
         </div>
       </div>
+
+      {saveError && (
+        <div className="no-print p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex items-center justify-between gap-3">
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError('')}
+            className="text-[#FECDD3] hover:text-white font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {activeUnlocked && isFinalExamLocked && (
+        <div className="no-print p-3.5 rounded-xl bg-[#F59E0B]/10 border border-[#FBBF24]/35 text-xs text-[#FDE68A] flex items-center gap-2.5">
+          <Lock className="w-4 h-4 text-[#FBBF24] shrink-0" />
+          <span>
+            <strong>Final Exam Submitted &amp; Locked.</strong> Your Week 12 comprehensive case has already been graded and is read-only. You can still review your grade report and download your E2B(R3) XML below.
+          </span>
+        </div>
+      )}
 
       {/* Strict Locked Week Gate */}
       {!activeUnlocked ? (
@@ -1132,11 +1166,11 @@ export function IcsrWorkbench({
                   <button
                     type="button"
                     onClick={() => handleSave(true)}
-                    disabled={saving}
-                    className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
+                    disabled={saving || isFinalExamLocked}
+                    className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Validate &amp; Grade Case
+                    {isFinalExamLocked ? 'Final Exam Locked' : 'Validate & Grade Case'}
                   </button>
                   <button
                     type="button"
@@ -1202,7 +1236,7 @@ export function IcsrWorkbench({
                         <p className="text-[#A7F3D0] leading-relaxed">
                           <strong>Demo Progress: {demoCompletedCount}/{demoTotalCount} cases graded.</strong>{' '}
                           {isDemoComplete
-                            ? 'You completed both free demo cases! Contact our admissions team with your registered email to convert your account to a full Student and unlock the remaining 31 cases and Projects 1–2.'
+                            ? 'You completed both free demo cases! Click Unlock Full Program to request your Student upgrade right inside the lab (with or without an access pass) and unlock all 31 remaining cases and Projects 1–2.'
                             : 'Complete the second free demo case to finish your preview. All demo grades carry straight into Week 1 once you enroll.'}
                         </p>
                         {!isDemoComplete && nextCaseId !== activeCase.id ? (
@@ -1329,11 +1363,11 @@ export function IcsrWorkbench({
                 <button
                   type="button"
                   onClick={() => handleSave(true)}
-                  disabled={saving}
-                  className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  disabled={saving || isFinalExamLocked}
+                  className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  Submit &amp; Grade Case
+                  {isFinalExamLocked ? 'Exam Locked' : 'Submit & Grade Case'}
                 </button>
               )}
             </div>

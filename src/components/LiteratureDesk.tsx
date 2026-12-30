@@ -41,6 +41,7 @@ export function LiteratureDesk({
   const [showAnswers, setShowAnswers] = useState(false);
   const [saving, setSaving] = useState(false);
   const [promoteNotice, setPromoteNotice] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   const selectedAbs = useMemo(
     () => LITERATURE_ABSTRACTS.find((a) => a.id === selectedId) || LITERATURE_ABSTRACTS[0],
@@ -103,42 +104,97 @@ export function LiteratureDesk({
 
   const handleSave = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       await saveLiterature(draft);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save your literature progress. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
   };
 
+  const evaluateBooleanQuery = (query: string, hay: string): boolean => {
+    const tokens: string[] = [];
+    const re = /\(|\)|"[^"]*"|[^\s()"]+/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(query)) !== null) {
+      tokens.push(m[0]);
+    }
+    if (tokens.length === 0) return false;
+
+    let pos = 0;
+    const peek = () => tokens[pos];
+    const peekUpper = () => (tokens[pos] || '').toUpperCase();
+    const consume = () => tokens[pos++];
+
+    const parseOr = (): boolean => {
+      let left = parseAnd();
+      while (peekUpper() === 'OR') {
+        consume();
+        const right = parseAnd();
+        left = left || right;
+      }
+      return left;
+    };
+
+    const parseAnd = (): boolean => {
+      let left = parseNot();
+      while (peek() !== undefined && peek() !== ')' && peekUpper() !== 'OR') {
+        if (peekUpper() === 'AND') {
+          consume();
+        }
+        const right = parseNot();
+        left = left && right;
+      }
+      return left;
+    };
+
+    const parseNot = (): boolean => {
+      if (peekUpper() === 'NOT') {
+        consume();
+        return !parseNot();
+      }
+      return parsePrimary();
+    };
+
+    const parsePrimary = (): boolean => {
+      const tok = peek();
+      if (tok === undefined) return false;
+      if (tok === '(') {
+        consume();
+        const val = parseOr();
+        if (peek() === ')') consume();
+        return val;
+      }
+      if (tok === ')') return false;
+      consume();
+      const term = tok.replace(/^"|"$/g, '').trim().toLowerCase();
+      return term.length > 0 && hay.includes(term);
+    };
+
+    return parseOr();
+  };
+
   const handleAddLog = () => {
     if (!newQuery.trim()) return;
     const raw = newQuery.trim();
-    const cleanTerms = (s: string) =>
-      s
-        .replace(/["()]/g, '')
-        .split(/\s+AND\s+/i)
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean);
-    const notSplit = raw.split(/\s+NOT\s+/i);
-    const includeBranches = notSplit[0].split(/\s+OR\s+/i);
-    const excludedTerms = notSplit.slice(1).flatMap(cleanTerms);
-
     const hitCount = LITERATURE_ABSTRACTS.filter((a) => {
       const hay = `${a.title} ${a.abstract} ${a.keywords.join(' ')} ${a.authors}`.toLowerCase();
-      if (excludedTerms.some((t) => hay.includes(t))) return false;
-      return includeBranches.some((branch) => {
-        const terms = cleanTerms(branch);
-        return terms.length > 0 && terms.every((t) => hay.includes(t));
-      });
+      return evaluateBooleanQuery(raw, hay);
     }).length;
     setDraft((prev) => ({
       ...prev,
       searchLogs: [
         {
-          id: `LOG-${Date.now()}`,
+          id: `LOG-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           database: newDb,
           dateRun: new Date().toISOString().slice(0, 10),
-          booleanQuery: newQuery.trim(),
+          booleanQuery: raw,
           hitsCount: hitCount,
           notes: 'Learner documented search string.',
         },
@@ -159,7 +215,7 @@ export function LiteratureDesk({
       };
       return [a.id, esc(a.title), esc(a.journal), e.decision, e.duplicateCheckDone, esc(e.duplicateMatchId), esc(e.rationale)].join(',');
     }).join('\n');
-    downloadTextFile('Arzons_PV_Tool_Project2_Literature_Register.csv', header + rows, 'text/csv');
+    downloadTextFile('Arzons_PV_Tool_Project1_Literature_Register.csv', header + rows, 'text/csv');
   };
 
   const activeEntry = getEntry(selectedAbs.id);
@@ -261,6 +317,19 @@ export function LiteratureDesk({
           </div>
         </div>
       </div>
+
+      {saveError && (
+        <div className="p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex items-center justify-between gap-3">
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError('')}
+            className="text-[#FECDD3] hover:text-white font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Search Strategy Log */}
       <section className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 space-y-3">
@@ -527,18 +596,29 @@ export function LiteratureDesk({
                 <button
                   type="button"
                   onClick={async () => {
-                    await promoteLitToCase(
-                      selectedAbs.id,
-                      selectedAbs.title,
-                      selectedAbs.abstract,
-                      selectedAbs.extractedDrug,
-                      selectedAbs.extractedEvent
-                    );
-                    if (linkedCaseId) {
-                      onOpenCase(linkedCaseId);
-                    } else {
-                      setPromoteNotice(
-                        `Saved ${selectedAbs.id} (${selectedAbs.extractedDrug || 'candidate safety report'}) to your intake note queue without jumping into an unrelated case.`
+                    setSaveError('');
+                    setPromoteNotice('');
+                    try {
+                      await promoteLitToCase(
+                        selectedAbs.id,
+                        selectedAbs.title,
+                        selectedAbs.abstract,
+                        selectedAbs.extractedDrug,
+                        selectedAbs.extractedEvent,
+                        linkedCaseId
+                      );
+                      if (linkedCaseId) {
+                        onOpenCase(linkedCaseId);
+                      } else {
+                        setPromoteNotice(
+                          `Saved ${selectedAbs.id} (${selectedAbs.extractedDrug || 'candidate safety report'}) to your literature register without modifying any unrelated case.`
+                        );
+                      }
+                    } catch (err) {
+                      setSaveError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Could not promote this article right now. Please try again.'
                       );
                     }
                   }}

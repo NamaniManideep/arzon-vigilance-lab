@@ -222,27 +222,40 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
   // unchecked criteria or a blank Day Zero so an untouched blank form cannot score 67% and pass.
   if (!g.isValidIcsr) {
     const confirmedInvalid = p.isValidIcsr === 'no';
+    const followUpTrim = p.followUpQuestions.trim();
+    const followUpWords = followUpTrim.split(/\s+/).filter((w) => /[a-zA-Z0-9]{2,}/.test(w));
+    const hasMeaningfulFollowUp =
+      p.followUpNeeded === 'yes' &&
+      followUpTrim.length > 25 &&
+      followUpWords.length >= 4 &&
+      new Set(followUpTrim.toLowerCase().replace(/[^a-z0-9]/g, '')).size >= 6;
+    const hasValidityJustification = p.validityNote.trim().length >= 15;
+    const assessedMissingCriteria = confirmedInvalid && (hasMeaningfulFollowUp || hasValidityJustification);
     check(
       'hasPatient',
       'Identifiable Patient Check',
-      confirmedInvalid && p.hasPatient === g.hasPatient,
+      assessedMissingCriteria && p.hasPatient === g.hasPatient,
       false,
       'Missing',
       !confirmedInvalid
         ? 'Not assessed (answer Validity first)'
+        : !assessedMissingCriteria
+        ? 'Unexplained (add Validity note or Follow-up)'
         : p.hasPatient
         ? 'Checked present'
         : 'Missing',
-      'No age, sex, or initials were supplied.'
+      'No age, sex, or initials were supplied. Explain missing criteria in Validity Note or draft a Follow-Up query.'
     );
     check(
       'hasReporter',
       'Identifiable Reporter Check',
-      confirmedInvalid && p.hasReporter === g.hasReporter,
+      assessedMissingCriteria && p.hasReporter === g.hasReporter,
       false,
       'Missing',
       !confirmedInvalid
         ? 'Not assessed (answer Validity first)'
+        : !assessedMissingCriteria
+        ? 'Unexplained (add Validity note or Follow-up)'
         : p.hasReporter
         ? 'Checked present'
         : 'Missing',
@@ -251,11 +264,13 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
     check(
       'hasProduct',
       'Specific Suspect Product Check',
-      confirmedInvalid && p.hasProduct === g.hasProduct,
+      assessedMissingCriteria && p.hasProduct === g.hasProduct,
       false,
       'Missing',
       !confirmedInvalid
         ? 'Not assessed (answer Validity first)'
+        : !assessedMissingCriteria
+        ? 'Unexplained (add Validity note or Follow-up)'
         : p.hasProduct
         ? 'Checked present'
         : 'Missing',
@@ -273,11 +288,11 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
     check(
       'followUp',
       'Follow-Up Request Drafted',
-      p.followUpNeeded === 'yes' && p.followUpQuestions.trim().length > 25,
-      false,
-      'Draft missing-criteria follow-up',
-      p.followUpQuestions.trim().slice(0, 40) || 'Empty',
-      'Document inquiry attempting to gather missing criteria.'
+      hasMeaningfulFollowUp,
+      true,
+      'Draft missing-criteria follow-up (≥4 words, >25 chars)',
+      followUpTrim.slice(0, 40) || 'Empty',
+      'Document a real inquiry attempting to gather missing criteria (patient, reporter, and suspect product).'
     );
   } else {
     // 2. Day Zero
@@ -323,15 +338,21 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
       p.patientSex,
       'Match patient biological sex as reported.'
     );
+    const activeParts = g.suspectActive
+      .split('/')
+      .map((part) => norm(part))
+      .filter(Boolean);
+    const activeHaystack = `${norm(p.suspectActiveIngredient)} ${norm(p.suspectDrugName)}`;
+    const activeMatched =
+      activeParts.length > 0 && activeParts.every((part) => activeHaystack.includes(part));
     check(
       'suspectActive',
       'Suspect Active Ingredient',
-      norm(p.suspectActiveIngredient).includes(norm(g.suspectActive.split('/')[0].trim())) ||
-        norm(p.suspectDrugName).includes(norm(g.suspectActive.split('/')[0].trim())),
+      activeMatched,
       false,
       g.suspectActive,
       p.suspectActiveIngredient || p.suspectDrugName,
-      'Standardize product name using WHODrug concept lookup.'
+      'Standardize the full product active ingredient(s) using WHODrug concept lookup.'
     );
     check(
       'drugStartDate',
@@ -352,15 +373,17 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
       'Verify temporal relationship between drug start and reaction onset.'
     );
 
-    // 5. MedDRA Coding
+    // 5. MedDRA Coding (require matching PT term and, when a code is provided, matching code too)
+    const ptMatches = norm(p.meddraPt) === norm(g.primaryPtTerm);
+    const codeMatches = !p.meddraPtCode.trim() || p.meddraPtCode.trim() === g.primaryPtCode;
     check(
       'meddraPt',
       'MedDRA PT Concept Coding',
-      norm(p.meddraPt) === norm(g.primaryPtTerm) || p.meddraPtCode === g.primaryPtCode,
+      ptMatches && codeMatches,
       false,
       `${g.primaryPtTerm} (${g.primaryPtCode})`,
-      p.meddraPt ? `${p.meddraPt} (${p.meddraPtCode})` : 'Not coded',
-      'Select the most accurate Preferred Term using the simulated MedDRA hierarchy.'
+      p.meddraPt ? `${p.meddraPt} (${p.meddraPtCode || 'no code'})` : 'Not coded',
+      'Select the exact Preferred Term and matching code using the simulated MedDRA hierarchy.'
     );
 
     // 6. Seriousness & Criteria
@@ -374,16 +397,19 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
       'Misclassifying seriousness directly breaks regulatory submission timelines.'
     );
     const critOverlap = g.seriousnessCriteria.filter((sc) => p.seriousnessCriteria.includes(sc));
+    const extraCriteria = p.seriousnessCriteria.filter((sc) => !g.seriousnessCriteria.includes(sc));
     check(
       'seriousnessCriteria',
       'ICH E2A Seriousness Criteria',
       g.seriousnessCriteria.length === 0
         ? p.isSerious === 'no' && p.seriousnessCriteria.length === 0
-        : critOverlap.length === g.seriousnessCriteria.length,
+        : critOverlap.length === g.seriousnessCriteria.length && extraCriteria.length === 0,
       false,
       g.seriousnessCriteria.join(', ') || 'None',
       p.seriousnessCriteria.join(', ') || (!p.isSerious ? 'Unanswered' : 'None'),
-      'Select every applicable seriousness criterion documented in the source.'
+      extraCriteria.length > 0
+        ? `Remove incorrect criteria not supported by source: ${extraCriteria.join(', ')}.`
+        : 'Select every applicable seriousness criterion documented in the source.'
     );
 
     // 7. Expectedness & Timeline
@@ -487,7 +513,8 @@ function xmlEscape(val: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 export function generateE2bR3TrainingXml(c: SyntheticCase, p: IcsrPayload): string {
@@ -585,22 +612,33 @@ export function generateE2bR3TrainingXml(c: SyntheticCase, p: IcsrPayload): stri
 }
 
 export function calculateDisproportionality(a: number, b: number, c: number, d: number) {
-  const safeA = Math.max(0.5, a);
-  const safeB = Math.max(0.5, b);
-  const safeC = Math.max(0.5, c);
-  const safeD = Math.max(0.5, d);
-  const n = a + b + c + d;
-  const prr = (a / (a + b || 1)) / ((c / (c + d || 1)) || 0.00001);
+  const cleanA = Number.isFinite(a) ? Math.max(0, Math.floor(a)) : 0;
+  const cleanB = Number.isFinite(b) ? Math.max(0, Math.floor(b)) : 0;
+  const cleanC = Number.isFinite(c) ? Math.max(0, Math.floor(c)) : 0;
+  const cleanD = Number.isFinite(d) ? Math.max(0, Math.floor(d)) : 0;
+  const safeA = Math.max(0.5, cleanA);
+  const safeB = Math.max(0.5, cleanB);
+  const safeC = Math.max(0.5, cleanC);
+  const safeD = Math.max(0.5, cleanD);
+  const n = cleanA + cleanB + cleanC + cleanD;
+  const targetRate = cleanA + cleanB > 0 ? cleanA / (cleanA + cleanB) : 0;
+  const otherRate =
+    cleanC > 0 && cleanC + cleanD > 0
+      ? cleanC / (cleanC + cleanD)
+      : cleanC === 0 && cleanA > 0
+      ? 0.5 / Math.max(1, cleanC + cleanD + 0.5)
+      : 1;
+  const prr = targetRate === 0 ? 0 : targetRate / otherRate;
   const ror = (safeA * safeD) / (safeB * safeC);
   const seLnRor = Math.sqrt(1 / safeA + 1 / safeB + 1 / safeC + 1 / safeD);
   const rorCiLow = Math.exp(Math.log(ror) - 1.96 * seLnRor);
   const rorCiHigh = Math.exp(Math.log(ror) + 1.96 * seLnRor);
-  const expectedA = ((a + b) * (a + c)) / (n || 1);
+  const expectedA = n > 0 ? ((cleanA + cleanB) * (cleanA + cleanC)) / n : 0;
   // Chi-square with Yates continuity correction
-  const chiNum = n * Math.pow(Math.max(0, Math.abs(a * d - b * c) - n / 2), 2);
-  const chiDen = (a + b) * (c + d) * (a + c) * (b + d) || 1;
-  const chiSquare = chiNum / chiDen;
-  const isStatisticalSignal = a >= 3 && prr >= 2 && chiSquare >= 4;
+  const chiNum = n * Math.pow(Math.max(0, Math.abs(cleanA * cleanD - cleanB * cleanC) - n / 2), 2);
+  const chiDen = (cleanA + cleanB) * (cleanC + cleanD) * (cleanA + cleanC) * (cleanB + cleanD);
+  const chiSquare = chiDen > 0 ? chiNum / chiDen : 0;
+  const isStatisticalSignal = cleanA >= 3 && prr >= 2 && chiSquare >= 4;
   return {
     total: n,
     expectedA: Number(expectedA.toFixed(2)),
@@ -611,6 +649,46 @@ export function calculateDisproportionality(a: number, b: number, c: number, d: 
     chiSquare: Number(chiSquare.toFixed(2)),
     isStatisticalSignal,
   };
+}
+
+export function computeLiteraturePoints(
+  screenings: Record<string, { abstractId?: string; decision?: string }> | undefined,
+  abstracts: Array<{ id: string; goldDecision: string }>
+): number {
+  if (!screenings || abstracts.length === 0) return 0;
+  const screened = Object.values(screenings).filter((s) => s && s.decision && s.decision !== 'unscreened');
+  const correctLit = screened.filter((s) => {
+    const ref = abstracts.find((a) => a.id === s.abstractId);
+    return ref && ref.goldDecision === s.decision;
+  }).length;
+  const litCoverage = Math.min(1, screened.length / Math.max(1, abstracts.length));
+  const litAccuracy = screened.length > 0 ? correctLit / screened.length : 0;
+  return Math.min(15, Math.round(litCoverage * (0.4 + 0.6 * litAccuracy) * 15));
+}
+
+export function computeOpsPoints(
+  ops:
+    | {
+        reconciliation?: Array<{ reconciled?: boolean }>;
+        qcErrors?: Array<{ status?: string }>;
+        capas?: Array<unknown>;
+        handoverNotes?: string;
+      }
+    | undefined
+): number {
+  if (!ops) return 0;
+  const reconList = Array.isArray(ops.reconciliation) ? ops.reconciliation : [];
+  const qcList = Array.isArray(ops.qcErrors) ? ops.qcErrors : [];
+  const capaList = Array.isArray(ops.capas) ? ops.capas : [];
+  const handover = typeof ops.handoverNotes === 'string' ? ops.handoverNotes : '';
+  const reconciledCount = reconList.filter((r) => r.reconciled).length;
+  const resolvedQc = qcList.filter((q) => q.status && q.status !== 'Open').length;
+  const opsRatio =
+    Math.min(1, reconciledCount / Math.max(1, reconList.length)) * 0.3 +
+    Math.min(1, resolvedQc / Math.max(1, qcList.length)) * 0.25 +
+    Math.min(1, capaList.length / 2) * 0.25 +
+    (handover.trim().length > 40 ? 0.2 : 0);
+  return Math.min(20, Math.round(opsRatio * 20));
 }
 
 export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {

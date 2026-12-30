@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SYNTHETIC_CASES } from '../data/cases.ts';
 import { SIMULATED_MEDDRA, SIMULATED_WHODRUG } from '../data/dictionaries.ts';
-import { LITERATURE_ABSTRACTS } from '../data/literatureAndQuiz.ts';
+import { LITERATURE_ABSTRACTS, SIGNAL_SCENARIOS } from '../data/literatureAndQuiz.ts';
 import { QUIZ_QUESTION_BANK } from '../data/quizBank.ts';
 import type { CaseWorkRecord } from '../types/pv.ts';
 import {
   addDays,
   calculateDisproportionality,
+  computeLiteraturePoints,
   computeNaranjoScore,
+  computeOpsPoints,
   computeWeekUnlockStatus,
   createBlankIcsrPayload,
   generateE2bR3TrainingXml,
@@ -162,7 +164,167 @@ test('Blank untouched and wrongly-marked-valid invalid ICSR submissions never pa
       wrongYes.isValidIcsr = 'yes';
       const wrongRes = gradeIcsrSubmission(c, wrongYes);
       assert.equal(wrongRes.accuracyScore, 0, `${c.id} wrong 'yes' scored ${wrongRes.accuracyScore}%`);
-      assert.equal(wrongRes.criticalErrors.length, 2, `${c.id} wrong 'yes' should have 2 critical errors`);
+      assert.equal(wrongRes.criticalErrors.length, 3, `${c.id} wrong 'yes' should have 3 critical errors (isValidIcsr, dayZero, followUp)`);
     }
   }
 });
+
+test('PV-CASE-106 invalid case blocks bare-No and junk follow-up bypasses', () => {
+  const invalidCase = SYNTHETIC_CASES.find((c) => c.id === 'PV-CASE-106');
+  assert.ok(invalidCase);
+
+  const blankRes = gradeIcsrSubmission(invalidCase, createBlankIcsrPayload(invalidCase));
+  assert.equal(blankRes.accuracyScore, 0);
+
+  const justNo = createBlankIcsrPayload(invalidCase);
+  justNo.isValidIcsr = 'no';
+  const justNoRes = gradeIcsrSubmission(invalidCase, justNo);
+  assert.ok(justNoRes.accuracyScore < 60, `justNo scored ${justNoRes.accuracyScore}%`);
+  assert.ok(justNoRes.criticalErrors.some((e) => e.field === 'followUp'));
+
+  const junkFollowUp = createBlankIcsrPayload(invalidCase);
+  junkFollowUp.isValidIcsr = 'no';
+  junkFollowUp.followUpNeeded = 'yes';
+  junkFollowUp.followUpQuestions = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const junkRes = gradeIcsrSubmission(invalidCase, junkFollowUp);
+  assert.ok(junkRes.criticalErrors.some((e) => e.field === 'followUp'));
+
+  const validNo = createBlankIcsrPayload(invalidCase);
+  validNo.isValidIcsr = 'no';
+  validNo.followUpNeeded = 'yes';
+  validNo.followUpQuestions = 'Please confirm patient initials, reporter contact details, and exact tablet name.';
+  const validRes = gradeIcsrSubmission(invalidCase, validNo);
+  assert.equal(validRes.accuracyScore, 100);
+  assert.equal(validRes.criticalErrors.length, 0);
+});
+
+test('Seriousness criteria, combination active ingredients, and MedDRA PT+code pairs require exact matches', () => {
+  const c101 = SYNTHETIC_CASES.find((c) => c.id === 'PV-CASE-101');
+  assert.ok(c101);
+
+  const p = createBlankIcsrPayload(c101);
+  p.isValidIcsr = 'yes';
+  p.dayZero = c101.gold.dayZero;
+  p.duplicateReviewed = true;
+  p.isDuplicate = c101.gold.isDuplicate ? 'yes' : 'no';
+  p.isSerious = 'yes';
+  p.seriousnessCriteria = [
+    'Death',
+    'Life-threatening',
+    'Hospitalization',
+    'Disability',
+    'Congenital Anomaly',
+    'Important Medical Event',
+  ];
+  p.suspectActiveIngredient = 'Amoxicillin';
+  p.suspectDrugName = 'Amoxicillin 500mg';
+  p.meddraPt = 'Headache';
+  p.meddraPtCode = c101.gold.primaryPtCode;
+
+  const res = gradeIcsrSubmission(c101, p);
+  assert.equal(res.items.find((i) => i.field === 'seriousnessCriteria')?.passed, false);
+  assert.equal(res.items.find((i) => i.field === 'suspectActive')?.passed, false);
+  assert.equal(res.items.find((i) => i.field === 'meddraPt')?.passed, false);
+
+  p.suspectActiveIngredient = 'Amoxicillin / Clavulanic acid';
+  p.meddraPt = c101.gold.primaryPtTerm;
+  p.seriousnessCriteria = [...c101.gold.seriousnessCriteria];
+  const fixedRes = gradeIcsrSubmission(c101, p);
+  assert.equal(fixedRes.items.find((i) => i.field === 'seriousnessCriteria')?.passed, true);
+  assert.equal(fixedRes.items.find((i) => i.field === 'suspectActive')?.passed, true);
+  assert.equal(fixedRes.items.find((i) => i.field === 'meddraPt')?.passed, true);
+});
+
+test('calculateDisproportionality sanitizes invalid inputs and preserves benchmark scenarios', () => {
+  const edgeInputs: Array<[number, number, number, number]> = [
+    [-5, -10, -2, -1],
+    [0, 0, 0, 0],
+    [5, 20, 0, 100],
+    [Number.NaN, 10, 5, 50],
+    [Number.POSITIVE_INFINITY, 10, 5, 50],
+  ];
+  for (const [a, b, c, d] of edgeInputs) {
+    const out = calculateDisproportionality(a, b, c, d);
+    for (const key of ['total', 'expectedA', 'prr', 'ror', 'rorCiLow', 'rorCiHigh', 'chiSquare'] as const) {
+      assert.ok(Number.isFinite(out[key]) && out[key] >= 0, `${key} invalid for [${a},${b},${c},${d}]: ${out[key]}`);
+    }
+  }
+  const [s1, s2, s3] = SIGNAL_SCENARIOS;
+  const sig1 = calculateDisproportionality(s1.a, s1.b, s1.c, s1.d);
+  assert.equal(sig1.prr, 24.5);
+  assert.equal(sig1.chiSquare, 195.52);
+  assert.equal(sig1.isStatisticalSignal, true);
+  const sig2 = calculateDisproportionality(s2.a, s2.b, s2.c, s2.d);
+  assert.equal(sig2.prr, 9.7);
+  assert.equal(sig2.chiSquare, 120.45);
+  assert.equal(sig2.isStatisticalSignal, true);
+  const sig3 = calculateDisproportionality(s3.a, s3.b, s3.c, s3.d);
+  assert.equal(sig3.prr, 0.77);
+  assert.equal(sig3.chiSquare, 0.54);
+  assert.equal(sig3.isStatisticalSignal, false);
+});
+
+test('computeLiteraturePoints and computeOpsPoints return consistent bounded scores', () => {
+  assert.equal(computeLiteraturePoints({}, LITERATURE_ABSTRACTS), 0);
+  const allCorrect: Record<string, { abstractId: string; decision: string }> = {};
+  const allWrong: Record<string, { abstractId: string; decision: string }> = {};
+  for (const a of LITERATURE_ABSTRACTS) {
+    allCorrect[a.id] = { abstractId: a.id, decision: a.goldDecision };
+    allWrong[a.id] = { abstractId: a.id, decision: a.goldDecision === 'exclude' ? 'include' : 'exclude' };
+  }
+  assert.equal(computeLiteraturePoints(allCorrect, LITERATURE_ABSTRACTS), 15);
+  assert.equal(computeLiteraturePoints(allWrong, LITERATURE_ABSTRACTS), 6);
+
+  assert.equal(computeOpsPoints(undefined), 0);
+  assert.equal(
+    computeOpsPoints({
+      reconciliation: [{ reconciled: true }, { reconciled: true }],
+      qcErrors: [{ status: 'Resolved' }],
+      capas: [{ id: '1' }, { id: '2' }],
+      handoverNotes: 'Completed end-of-week QA handover notes across all queues and CAPAs.',
+    }),
+    20
+  );
+  assert.equal(
+    computeOpsPoints({
+      reconciliation: [{ reconciled: false }],
+      qcErrors: [{ status: 'Open' }],
+      capas: [],
+      handoverNotes: 'short',
+    }),
+    0
+  );
+});
+
+test('QUIZ_QUESTION_BANK has 72 unique stems per category and 4 unique options per item', () => {
+  const stems = new Set<string>();
+  const categoryCounts = new Map<string, number>();
+  for (const q of QUIZ_QUESTION_BANK) {
+    assert.ok(!stems.has(q.question.trim().toLowerCase()), `Duplicate quiz stem: ${q.id}`);
+    stems.add(q.question.trim().toLowerCase());
+    assert.equal(q.options.length, 4, `${q.id} should have 4 options`);
+    assert.equal(new Set(q.options.map((o) => o.trim().toLowerCase())).size, 4, `${q.id} has duplicate options`);
+    categoryCounts.set(q.category, (categoryCounts.get(q.category) || 0) + 1);
+  }
+  assert.equal(categoryCounts.size, 5);
+  for (const [cat, count] of categoryCounts) {
+    assert.equal(count, 72, `${cat} expected 72 questions, got ${count}`);
+  }
+});
+
+test('All valid SYNTHETIC_CASES match exact MedDRA code+PT pair and xmlEscape handles apostrophes', () => {
+  for (const c of SYNTHETIC_CASES.filter((x) => x.gold.isValidIcsr)) {
+    assert.ok(
+      SIMULATED_MEDDRA.some(
+        (m) => m.code === c.gold.primaryPtCode && m.pt.toLowerCase() === c.gold.primaryPtTerm.toLowerCase()
+      ),
+      `${c.id} MedDRA code/PT mismatch: ${c.gold.primaryPtCode} / ${c.gold.primaryPtTerm}`
+    );
+  }
+  const c = SYNTHETIC_CASES[0];
+  const p = createBlankIcsrPayload(c);
+  p.narrative = `Patient's reaction <tag> & "quote"`;
+  const xml = generateE2bR3TrainingXml(c, p);
+  assert.ok(xml.includes('Patient&apos;s reaction &lt;tag&gt; &amp; &quot;quote&quot;'));
+});
+

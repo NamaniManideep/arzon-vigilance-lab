@@ -74,6 +74,10 @@ interface AuthContextValue {
     cohort: string;
     targetRole: string;
   }) => Promise<void>;
+  requestStudentUpgrade: (options?: {
+    accessCode?: string;
+    mobileNumber?: string;
+  }) => Promise<void>;
   touchActivity: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -137,10 +141,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const lastTouchRef = useRef<number>(0);
   const activePortalAttemptRef = useRef<UserRole | null>(null);
+  const selectedPortalRef = useRef<UserRole>(selectedPortal);
+  const inFlightLoadRef = useRef<{ uid: string; promise: Promise<{ allowed: boolean; error?: string }> } | null>(null);
 
   const clearAuthError = useCallback(() => setAuthError(''), []);
 
   const setSelectedPortal = useCallback((role: UserRole) => {
+    selectedPortalRef.current = role;
     setSelectedPortalState(role);
     try {
       window.localStorage.setItem(PORTAL_CHOICE_KEY, role);
@@ -150,149 +157,216 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadOrInitProfile = useCallback(async (u: User): Promise<{ allowed: boolean; error?: string }> => {
+    if (inFlightLoadRef.current && inFlightLoadRef.current.uid === u.uid) {
+      return inFlightLoadRef.current.promise;
+    }
+
     const userPath = `users/${u.uid}`;
     const isPrimarySuperAdmin =
       u.emailVerified && u.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
 
-    try {
-      const [snap, saSnap, adminSnap] = await Promise.all([
-        getDoc(doc(db, 'users', u.uid)),
-        getDoc(doc(db, 'superAdmins', u.uid)).catch(() => null),
-        getDoc(doc(db, 'admins', u.uid)).catch(() => null),
-      ]);
+    const run = async (): Promise<{ allowed: boolean; error?: string }> => {
+      try {
+        const readUserSnap = async () => {
+          const delays = [400, 1000];
+          let refreshedToken = false;
+          for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+            try {
+              return await getDoc(doc(db, 'users', u.uid));
+            } catch (readErr) {
+              const code =
+                typeof readErr === 'object' && readErr !== null && 'code' in readErr
+                  ? String((readErr as { code?: unknown }).code || '')
+                  : '';
+              const msg = readErr instanceof Error ? readErr.message.toLowerCase() : String(readErr).toLowerCase();
+              const isTransient =
+                code === 'unavailable' ||
+                code === 'deadline-exceeded' ||
+                code === 'aborted' ||
+                code === 'internal' ||
+                msg.includes('offline') ||
+                msg.includes('network') ||
+                msg.includes('unavailable');
 
-      const hasSaDoc = Boolean(saSnap?.exists());
-      const hasAdminDoc = Boolean(adminSnap?.exists());
-      const isSa = isPrimarySuperAdmin || hasSaDoc;
-      const isApprovedAdmin = isSa || hasAdminDoc;
+              if (code === 'permission-denied' && !refreshedToken) {
+                refreshedToken = true;
+                await u.getIdToken(true).catch(() => {});
+                await new Promise((res) => window.setTimeout(res, 250));
+                continue;
+              }
+              if (isTransient && attempt < delays.length) {
+                await new Promise((res) => window.setTimeout(res, delays[attempt]));
+                continue;
+              }
+              throw readErr;
+            }
+          }
+          return getDoc(doc(db, 'users', u.uid));
+        };
 
-      if (snap.exists()) {
-        const d = snap.data();
-        const storedRole: UserRole =
-          d.role === 'admin' || d.role === 'trainer'
+        const [snap, saSnap, adminSnap] = await Promise.all([
+          readUserSnap(),
+          getDoc(doc(db, 'superAdmins', u.uid)).catch(() => null),
+          getDoc(doc(db, 'admins', u.uid)).catch(() => null),
+        ]);
+
+        if (auth.currentUser?.uid !== u.uid) {
+          return { allowed: false };
+        }
+
+        const hasSaDoc = Boolean(saSnap?.exists());
+        const hasAdminDoc = Boolean(adminSnap?.exists());
+        const isSa = isPrimarySuperAdmin || hasSaDoc;
+        const isApprovedAdmin = isSa || hasAdminDoc;
+
+        if (snap.exists()) {
+          const d = snap.data();
+          const storedRole: UserRole =
+            d.role === 'admin' || d.role === 'trainer'
+              ? 'admin'
+              : d.role === 'lead'
+              ? 'lead'
+              : 'student';
+          const effectiveRole: UserRole = isApprovedAdmin ? 'admin' : storedRole;
+          const requestedRole: UserRole =
+            d.requestedRole === 'admin' || storedRole === 'admin'
+              ? 'admin'
+              : d.requestedRole === 'lead' || storedRole === 'lead'
+              ? 'lead'
+              : 'student';
+          // Determine actual portal category (note: a Lead who requested Student upgrade stays role === 'lead' until Admin approves)
+          const accountCategory: UserRole = isApprovedAdmin
             ? 'admin'
-            : d.role === 'lead'
+            : storedRole === 'lead'
             ? 'lead'
-            : 'student';
-        const effectiveRole: UserRole = isApprovedAdmin ? 'admin' : storedRole;
-        const requestedRole: UserRole =
-          d.requestedRole === 'admin' || storedRole === 'admin'
-            ? 'admin'
-            : d.requestedRole === 'lead' || storedRole === 'lead'
-            ? 'lead'
-            : 'student';
-        const accountCategory: UserRole = isApprovedAdmin ? 'admin' : requestedRole;
+            : requestedRole;
 
-        // Strict one-category lock: block non-Super-Admin accounts from entering the wrong portal
-        const attemptedRole = activePortalAttemptRef.current;
-        activePortalAttemptRef.current = null;
-        if (!isSa && attemptedRole && attemptedRole !== accountCategory) {
-          const roleName = (r: UserRole) =>
-            r === 'admin' ? 'Admin' : r === 'lead' ? 'Free Demo (Lead)' : 'Student';
-          const lockedLabel = roleName(accountCategory);
-          const triedLabel = roleName(attemptedRole);
-          const errMsg =
-            accountCategory === 'lead'
-              ? `This account is currently in ${lockedLabel} mode and cannot sign in under the ${triedLabel} portal yet. Use "Try Demo" to continue your preview, or ask your Arzon Global coordinator to convert your account to Student after enrolling.`
-              : `This account is already registered as a ${lockedLabel} account and cannot sign in under the ${triedLabel} category. Only the Super Admin (${PRIMARY_ADMIN_EMAIL}) can change an account's category.`;
-          setAuthError(errMsg);
-          setSelectedPortal(accountCategory);
+          // Strict one-category lock, EXCEPT Demo Leads are allowed to sign into the Student portal
+          // (they stay in Free Demo mode until an Admin approves their upgrade to Student).
+          const attemptedRole = activePortalAttemptRef.current;
+          activePortalAttemptRef.current = null;
+          const allowLeadInStudentPortal = accountCategory === 'lead' && attemptedRole === 'student';
+          if (!isSa && attemptedRole && attemptedRole !== accountCategory && !allowLeadInStudentPortal) {
+            const roleName = (r: UserRole) =>
+              r === 'admin' ? 'Admin' : r === 'lead' ? 'Free Demo (Lead)' : 'Student';
+            const lockedLabel = roleName(accountCategory);
+            const triedLabel = roleName(attemptedRole);
+            const errMsg =
+              accountCategory === 'lead'
+                ? `This account is currently in ${lockedLabel} mode and cannot sign in under the ${triedLabel} portal.`
+                : `This account is already registered as a ${lockedLabel} account and cannot sign in under the ${triedLabel} category. Only the Super Admin (${PRIMARY_ADMIN_EMAIL}) can change an account's category.`;
+            setAuthError(errMsg);
+            setSelectedPortal(accountCategory);
+            setHasExistingDoc(false);
+            setLockedCategory(null);
+            setProfile(null);
+            setInSuperAdminRegistry(false);
+            setInAdminRegistry(false);
+            await firebaseSignOut(auth);
+            return { allowed: false, error: errMsg };
+          }
+
+          setInSuperAdminRegistry(hasSaDoc);
+          setInAdminRegistry(hasAdminDoc);
+          setHasExistingDoc(true);
+          setLockedCategory(isSa ? null : accountCategory);
+          if (!isSa && !allowLeadInStudentPortal) {
+            setSelectedPortal(accountCategory);
+          }
+
+          // Existing accounts created before the approval gate (no approvalStatus field) stay approved cleanly
+          const resolvedApproval: ApprovalStatus = isApprovedAdmin
+            ? 'approved'
+            : (d.approvalStatus as ApprovalStatus) || 'approved';
+
+          const createdAtIso = d.createdAt?.toDate?.()?.toISOString?.() || new Date().toISOString();
+          const updatedAtIso = d.updatedAt?.toDate?.()?.toISOString?.() || createdAtIso;
+          const lastActiveAtIso = d.lastActiveAt?.toDate?.()?.toISOString?.() || updatedAtIso;
+
+          setProfile({
+            uid: u.uid,
+            fullName: String(d.fullName || u.displayName || 'Pharmacy Learner'),
+            email: String(d.email || u.email || ''),
+            mobileNumber: d.mobileNumber ? String(d.mobileNumber) : undefined,
+            role: effectiveRole,
+            requestedRole,
+            isSuperAdmin: isSa || Boolean(d.isSuperAdmin),
+            approvalStatus: resolvedApproval,
+            approvedBy: d.approvedBy ? String(d.approvedBy) : undefined,
+            departmentTitle: d.departmentTitle ? String(d.departmentTitle) : undefined,
+            degree: (d.degree as DegreeType) || 'B.Pharm',
+            collegeName: d.collegeName ? String(d.collegeName) : undefined,
+            graduationYear: d.graduationYear ? String(d.graduationYear) : undefined,
+            city: d.city ? String(d.city) : undefined,
+            cohort: String(d.cohort || 'Hyderabad Cohort 2026'),
+            targetRole: String(d.targetRole || 'Drug Safety Associate / PV Associate'),
+            onboardingComplete: Boolean(d.onboardingComplete),
+            accessCode: d.accessCode ? String(d.accessCode) : undefined,
+            createdAtIso,
+            updatedAtIso,
+            lastActiveAtIso,
+            unlockedWeekOverride:
+              typeof d.unlockedWeekOverride === 'number' ? d.unlockedWeekOverride : undefined,
+            recommendationTag: (d.recommendationTag as RecommendationTag) || 'none',
+            leadershipNote: d.leadershipNote ? String(d.leadershipNote) : undefined,
+          });
+
+          if (d.onboardingComplete && u.emailVerified) {
+            lastTouchRef.current = Date.now();
+            updateDoc(doc(db, 'users', u.uid), {
+              lastActiveAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        } else {
+          const attemptedRole = activePortalAttemptRef.current;
+          activePortalAttemptRef.current = null;
+          const initialReq: UserRole = isApprovedAdmin
+            ? 'admin'
+            : attemptedRole || selectedPortalRef.current;
+          if (attemptedRole && !isApprovedAdmin) {
+            setSelectedPortal(attemptedRole);
+          }
+
+          setInSuperAdminRegistry(hasSaDoc);
+          setInAdminRegistry(hasAdminDoc);
           setHasExistingDoc(false);
           setLockedCategory(null);
-          setProfile(null);
-          setInSuperAdminRegistry(false);
-          setInAdminRegistry(false);
-          await firebaseSignOut(auth);
-          return { allowed: false, error: errMsg };
+          setProfile({
+            uid: u.uid,
+            fullName: (u.displayName || 'Pharmacy Learner').slice(0, 120),
+            email: (u.email || '').slice(0, 160),
+            role: isApprovedAdmin ? 'admin' : initialReq === 'lead' ? 'lead' : 'student',
+            requestedRole: initialReq,
+            isSuperAdmin: isSa,
+            approvalStatus: isApprovedAdmin || initialReq === 'lead' ? 'approved' : 'pending',
+            degree: 'B.Pharm',
+            cohort: initialReq === 'lead' ? 'Demo Preview' : 'Hyderabad Cohort 2026',
+            targetRole: 'Drug Safety Associate / PV Associate',
+            onboardingComplete: false,
+            createdAtIso: new Date().toISOString(),
+            lastActiveAtIso: new Date().toISOString(),
+            recommendationTag: 'none',
+          });
         }
-
-        setInSuperAdminRegistry(hasSaDoc);
-        setInAdminRegistry(hasAdminDoc);
-        setHasExistingDoc(true);
-        setLockedCategory(isSa ? null : accountCategory);
-        if (!isSa) {
-          setSelectedPortal(accountCategory);
-        }
-
-        // Existing accounts created before the approval gate (no approvalStatus field) stay approved cleanly
-        const resolvedApproval: ApprovalStatus = isApprovedAdmin
-          ? 'approved'
-          : (d.approvalStatus as ApprovalStatus) || 'approved';
-
-        const createdAtIso = d.createdAt?.toDate?.()?.toISOString?.() || new Date().toISOString();
-        const updatedAtIso = d.updatedAt?.toDate?.()?.toISOString?.() || createdAtIso;
-        const lastActiveAtIso = d.lastActiveAt?.toDate?.()?.toISOString?.() || updatedAtIso;
-
-        setProfile({
-          uid: u.uid,
-          fullName: String(d.fullName || u.displayName || 'Pharmacy Learner'),
-          email: String(d.email || u.email || ''),
-          mobileNumber: d.mobileNumber ? String(d.mobileNumber) : undefined,
-          role: effectiveRole,
-          requestedRole,
-          isSuperAdmin: isSa || Boolean(d.isSuperAdmin),
-          approvalStatus: resolvedApproval,
-          approvedBy: d.approvedBy ? String(d.approvedBy) : undefined,
-          departmentTitle: d.departmentTitle ? String(d.departmentTitle) : undefined,
-          degree: (d.degree as DegreeType) || 'B.Pharm',
-          collegeName: d.collegeName ? String(d.collegeName) : undefined,
-          graduationYear: d.graduationYear ? String(d.graduationYear) : undefined,
-          city: d.city ? String(d.city) : undefined,
-          cohort: String(d.cohort || 'Hyderabad Cohort 2026'),
-          targetRole: String(d.targetRole || 'Drug Safety Associate / PV Associate'),
-          onboardingComplete: Boolean(d.onboardingComplete),
-          accessCode: d.accessCode ? String(d.accessCode) : undefined,
-          createdAtIso,
-          updatedAtIso,
-          lastActiveAtIso,
-          unlockedWeekOverride:
-            typeof d.unlockedWeekOverride === 'number' ? d.unlockedWeekOverride : undefined,
-          recommendationTag: (d.recommendationTag as RecommendationTag) || 'none',
-          leadershipNote: d.leadershipNote ? String(d.leadershipNote) : undefined,
-        });
-
-        if (d.onboardingComplete && u.emailVerified) {
-          lastTouchRef.current = Date.now();
-          updateDoc(doc(db, 'users', u.uid), {
-            lastActiveAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-        }
-      } else {
-        const attemptedRole = activePortalAttemptRef.current;
+        return { allowed: true };
+      } catch (err) {
         activePortalAttemptRef.current = null;
-        const initialReq: UserRole = isApprovedAdmin ? 'admin' : (attemptedRole || selectedPortal);
-        if (attemptedRole && !isApprovedAdmin) {
-          setSelectedPortal(attemptedRole);
+        if (auth.currentUser?.uid !== u.uid) {
+          return { allowed: false };
         }
-
-        setInSuperAdminRegistry(hasSaDoc);
-        setInAdminRegistry(hasAdminDoc);
-        setHasExistingDoc(false);
-        setLockedCategory(null);
-        setProfile({
-          uid: u.uid,
-          fullName: (u.displayName || 'Pharmacy Learner').slice(0, 120),
-          email: (u.email || '').slice(0, 160),
-          role: isApprovedAdmin ? 'admin' : initialReq === 'lead' ? 'lead' : 'student',
-          requestedRole: initialReq,
-          isSuperAdmin: isSa,
-          approvalStatus: isApprovedAdmin || initialReq === 'lead' ? 'approved' : 'pending',
-          degree: 'B.Pharm',
-          cohort: initialReq === 'lead' ? 'Demo Preview' : 'Hyderabad Cohort 2026',
-          targetRole: 'Drug Safety Associate / PV Associate',
-          onboardingComplete: false,
-          createdAtIso: new Date().toISOString(),
-          lastActiveAtIso: new Date().toISOString(),
-          recommendationTag: 'none',
-        });
+        handleFirestoreError(err, OperationType.GET, userPath);
       }
-      return { allowed: true };
-    } catch (err) {
-      activePortalAttemptRef.current = null;
-      handleFirestoreError(err, OperationType.GET, userPath);
-    }
-  }, [selectedPortal, setSelectedPortal]);
+    };
+
+    const promise = run().finally(() => {
+      if (inFlightLoadRef.current?.promise === promise) {
+        inFlightLoadRef.current = null;
+      }
+    });
+    inFlightLoadRef.current = { uid: u.uid, promise };
+    return promise;
+  }, [setSelectedPortal]);
 
   useEffect(() => {
     testConnection();
@@ -311,14 +385,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         setNeedsEmailVerification(false);
-        setAuthError('');
         try {
-          await loadOrInitProfile(u);
+          const check = await loadOrInitProfile(u);
+          if (check.allowed) {
+            setAuthError('');
+          }
         } catch (err) {
           console.error(err);
-          setAuthError('Could not load your profile. Please refresh and sign in again.');
+          if (auth.currentUser?.uid === u.uid) {
+            setAuthError('Could not load your profile. Please refresh and sign in again.');
+          }
         }
       } else {
+        activePortalAttemptRef.current = null;
         setNeedsEmailVerification(false);
         setProfile(null);
         setInSuperAdminRegistry(false);
@@ -798,8 +877,133 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [completeOnboarding]
   );
 
+  const requestStudentUpgrade = useCallback(
+    async (options?: { accessCode?: string; mobileNumber?: string }) => {
+      if (!firebaseUser || !profile) {
+        throw new Error('Please sign in first.');
+      }
+      if (profile.role !== 'lead') {
+        return;
+      }
+
+      const ref = doc(db, 'users', firebaseUser.uid);
+      const emailLower = (firebaseUser.email || profile.email || '').trim().toLowerCase();
+      const cleanCode = (options?.accessCode || '').trim().toUpperCase();
+      const cleanMobile = (options?.mobileNumber || '')
+        .replace(/[^\d+\s()-]/g, '')
+        .trim()
+        .slice(0, 20);
+
+      const invalidCodeMessage =
+        'This access pass is invalid, already used, revoked, or assigned to a different email address. Please confirm your exact code with your Arzon Global coordinator, or leave the pass field blank to request manual approval.';
+
+      if (cleanCode) {
+        if (!INVITE_CODE_REGEX.test(cleanCode)) {
+          throw new Error(
+            'Please enter a valid Access Pass in the format ARZ-XXXX-XXXX, or leave it blank to request Admin approval.'
+          );
+        }
+        const inviteRef = doc(db, 'studentInvites', cleanCode);
+        let inviteSnap;
+        try {
+          inviteSnap = await getDoc(inviteRef);
+        } catch {
+          throw new Error(invalidCodeMessage);
+        }
+        if (!inviteSnap.exists()) {
+          throw new Error(invalidCodeMessage);
+        }
+        const inv = inviteSnap.data();
+        const boundEmail = String(inv.boundEmail || '').trim().toLowerCase();
+        if (inv.status !== 'active' || (boundEmail && boundEmail !== emailLower)) {
+          throw new Error(invalidCodeMessage);
+        }
+        const inviteCohort =
+          typeof inv.cohort === 'string' && inv.cohort.trim()
+            ? inv.cohort.trim().slice(0, 60)
+            : profile.cohort || 'Hyderabad Cohort 2026';
+
+        const batch = writeBatch(db);
+        batch.update(ref, {
+          requestedRole: 'student',
+          approvalStatus: 'pending',
+          accessCode: cleanCode,
+          cohort: inviteCohort,
+          ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(inviteRef, {
+          status: 'redeemed',
+          redeemedByUid: firebaseUser.uid,
+          redeemedByEmail: emailLower,
+          redeemedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        try {
+          await batch.commit();
+        } catch (err) {
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code || '')
+              : '';
+          if (code === 'permission-denied') {
+            throw new Error(invalidCodeMessage);
+          }
+          throw err;
+        }
+
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                requestedRole: 'student',
+                approvalStatus: 'pending',
+                accessCode: cleanCode,
+                cohort: inviteCohort,
+                mobileNumber: cleanMobile.length >= 7 ? cleanMobile : prev.mobileNumber,
+              }
+            : prev
+        );
+      } else {
+        if (profile.requestedRole === 'student' && profile.approvalStatus === 'pending') {
+          return;
+        }
+        await updateDoc(ref, {
+          requestedRole: 'student',
+          approvalStatus: 'pending',
+          ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
+          updatedAt: serverTimestamp(),
+        });
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                requestedRole: 'student',
+                approvalStatus: 'pending',
+                mobileNumber: cleanMobile.length >= 7 ? cleanMobile : prev.mobileNumber,
+              }
+            : prev
+        );
+      }
+    },
+    [firebaseUser, profile]
+  );
+
   const signOut = useCallback(async () => {
     setAuthError('');
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.sessionStorage.length; i++) {
+        const key = window.sessionStorage.key(i);
+        if (key && key.startsWith('arzon_pv_quiz_draft_')) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => window.sessionStorage.removeItem(key));
+    } catch {
+      // ignore storage errors
+    }
     await firebaseSignOut(auth);
     setProfile(null);
     setInSuperAdminRegistry(false);
@@ -858,6 +1062,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshProfile,
         completeOnboarding,
         updateProfileFields,
+        requestStudentUpgrade,
         touchActivity,
         signOut,
       }}

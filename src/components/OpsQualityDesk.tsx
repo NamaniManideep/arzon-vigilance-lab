@@ -40,6 +40,7 @@ export function OpsQualityDesk({ onNavigate }: { onNavigate?: (v: AppView) => vo
   }, [ops]);
   const [tab, setTab] = useState<OpsTab>('queue');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   // Add Query form
   const [qCaseRef, setQCaseRef] = useState('AZN-2026-1005');
@@ -60,7 +61,12 @@ export function OpsQualityDesk({ onNavigate }: { onNavigate?: (v: AppView) => vo
   const [capaRoot, setCapaRoot] = useState('');
   const [capaCorrective, setCapaCorrective] = useState('');
   const [capaPreventive, setCapaPreventive] = useState('');
-  const [capaDue, setCapaDue] = useState('2027-01-15');
+  const defaultDueIso = (daysAhead: number) => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + daysAhead);
+    return d.toISOString().slice(0, 10);
+  };
+  const [capaDue, setCapaDue] = useState(() => defaultDueIso(14));
 
 const OPS_STEPS: Array<{ id: OpsTab; label: string; guide: string }> = [
   { id: 'queue', label: '1. Case Tracker (SLA)', guide: 'Review every live safety case below. SLA (Service Level Agreement / Reporting Deadline) marks overdue items — update status once resolved.' },
@@ -115,18 +121,28 @@ const CAPA_TEMPLATE = {
 
   const getSlaBadge = (dueDate: string, status: OpsQueueItem['status']) => {
     if (status === 'Submitted') return { label: 'Closed', cls: 'text-[#34D399]' };
-    const dueTs = Date.parse(dueDate);
+    const dueTs = Date.parse(`${dueDate}T00:00:00Z`);
     if (Number.isNaN(dueTs)) return { label: '—', cls: 'text-[#7A8597]' };
-    const daysLeft = Math.ceil((dueTs - Date.now()) / (1000 * 60 * 60 * 24));
-    if (status === 'Overdue' || daysLeft < 0) return { label: `${Math.abs(daysLeft)}d overdue`, cls: 'text-[#FB7185] font-semibold' };
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayTs = Date.parse(`${todayStr}T00:00:00Z`);
+    const daysLeft = Math.round((dueTs - todayTs) / (1000 * 60 * 60 * 24));
+    if (daysLeft < 0) return { label: `${Math.abs(daysLeft)}d overdue`, cls: 'text-[#FB7185] font-semibold' };
+    if (status === 'Overdue') return { label: `Flagged overdue (${daysLeft}d to due)`, cls: 'text-[#FB7185] font-semibold' };
     if (daysLeft <= 2) return { label: `${daysLeft}d left`, cls: 'text-[#FBBF24] font-semibold' };
     return { label: `${daysLeft}d left`, cls: 'text-[#34D399]' };
   };
 
   const handleSave = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       await saveOps(draft);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save your Operations Desk progress. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
@@ -255,6 +271,19 @@ const CAPA_TEMPLATE = {
           </div>
         </div>
       </div>
+
+      {saveError && (
+        <div className="no-print p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex items-center justify-between gap-3">
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError('')}
+            className="text-[#FECDD3] hover:text-white font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Live Computed Operational Metrics + Project 2 Readiness */}
       <div className="no-print grid grid-cols-2 lg:grid-cols-5 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
@@ -404,14 +433,14 @@ const CAPA_TEMPLATE = {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!qText.trim()) return;
+                    if (!qCaseRef.trim() || !qText.trim()) return;
                     const entry: OpsQueryLogEntry = {
-                      id: `QRY-${Date.now()}`,
-                      caseRef: qCaseRef,
+                      id: `QRY-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                      caseRef: qCaseRef.trim(),
                       attempt: qAttempt,
                       question: qText.trim(),
                       sentDate: new Date().toISOString().slice(0, 10),
-                      dueDate: '2027-01-05',
+                      dueDate: defaultDueIso(7),
                       status: 'Open',
                     };
                     setDraft((p) => ({ ...p, queries: [entry, ...p.queries] }));
@@ -512,10 +541,10 @@ const CAPA_TEMPLATE = {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!qcField.trim() || !qcDesc.trim()) return;
+                    if (!qcCaseRef.trim() || !qcField.trim() || !qcDesc.trim()) return;
                     const item: OpsQcErrorEntry = {
-                      id: `QC-${Date.now()}`,
-                      caseRef: qcCaseRef,
+                      id: `QC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                      caseRef: qcCaseRef.trim(),
                       field: qcField.trim(),
                       severity: qcSeverity,
                       errorDescription: qcDesc.trim(),
@@ -599,7 +628,7 @@ const CAPA_TEMPLATE = {
                     onClick={() => {
                       if (!capaTitle.trim()) return;
                       const entry: OpsCapaEntry = {
-                        id: `CAPA-${Date.now()}`,
+                        id: `CAPA-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
                         deviationRef: `DEV-2026-0${draft.capas.length + 20}`,
                         issueTitle: capaTitle.trim(),
                         classification: capaClass,

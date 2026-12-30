@@ -45,6 +45,7 @@ export function TimedQuizExam() {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(EXAM_DURATION_SECONDS);
   const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [lastResult, setLastResult] = useState<{
     score: number;
@@ -58,6 +59,24 @@ export function TimedQuizExam() {
   const submittedRef = useRef(false);
   const startedAtRef = useRef<number>(Date.now());
   const draftKey = `arzon_pv_quiz_draft_${firebaseUser?.uid || 'anon'}`;
+
+  // Reset local exam state when switching accounts
+  useEffect(() => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    submittedRef.current = false;
+    setMode('lobby');
+    setQuestions([]);
+    setAnswers({});
+    setFlagged({});
+    setCurrentIdx(0);
+    setSecondsLeft(EXAM_DURATION_SECONDS);
+    setConfirmSubmit(false);
+    setSubmitError('');
+    setLastResult(null);
+  }, [firebaseUser?.uid]);
 
   // Restore in-progress exam across page refresh
   useEffect(() => {
@@ -129,6 +148,7 @@ export function TimedQuizExam() {
         timerRef.current = null;
       }
       setConfirmSubmit(false);
+      setSubmitError('');
       setSaving(true);
       try {
         let correct = 0;
@@ -160,6 +180,13 @@ export function TimedQuizExam() {
         }
         setLastResult({ score, correct, total, timeSpentSec, timedOut });
         setMode('review');
+      } catch (err) {
+        submittedRef.current = false;
+        setSubmitError(
+          err instanceof Error
+            ? err.message
+            : 'Could not save your exam attempt. Please check your connection and submit again.'
+        );
       } finally {
         setSaving(false);
       }
@@ -215,19 +242,18 @@ export function TimedQuizExam() {
 
   const openSavedReview = () => {
     if (!assessment.quizAttemptSeed) return;
-    const prepared = buildShuffledExam(
-      QUIZ_QUESTION_BANK,
-      assessment.quizAttemptSeed,
-      assessment.quizTotalQuestions || EXAM_QUESTION_COUNT
-    );
+    const total = assessment.quizTotalQuestions || EXAM_QUESTION_COUNT;
+    const correct = assessment.quizCorrectCount ?? 0;
+    const prepared = buildShuffledExam(QUIZ_QUESTION_BANK, assessment.quizAttemptSeed, total);
     setQuestions(prepared);
     setAnswers(assessment.quizAnswers || {});
     setLastResult({
-      score: Math.round(
-        ((assessment.quizCorrectCount ?? 0) / (assessment.quizTotalQuestions || EXAM_QUESTION_COUNT)) * 100
-      ) || assessment.quizScore,
-      correct: assessment.quizCorrectCount ?? 0,
-      total: assessment.quizTotalQuestions || EXAM_QUESTION_COUNT,
+      score:
+        typeof assessment.quizTotalQuestions === 'number' && assessment.quizTotalQuestions > 0
+          ? Math.round((correct / total) * 100)
+          : assessment.quizScore ?? 0,
+      correct,
+      total,
       timeSpentSec: assessment.quizTimeSpentSec ?? 0,
       timedOut: false,
     });
@@ -453,6 +479,19 @@ export function TimedQuizExam() {
             />
           </div>
         </div>
+
+        {submitError && (
+          <div className="p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex items-center justify-between gap-3">
+            <span>{submitError}</span>
+            <button
+              type="button"
+              onClick={() => setSubmitError('')}
+              className="text-[#FECDD3] hover:text-white font-semibold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Main Split Layout: Single Question + Question Navigator Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

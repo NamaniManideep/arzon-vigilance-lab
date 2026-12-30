@@ -194,7 +194,13 @@ export function OverviewDashboard({
   const activeStage = journeyStages[activeStageIdx];
 
   const rightNowChecklist: Array<{ text: string; done: boolean }> =
-    activeStageIdx === 0
+    isLead
+      ? [
+          { text: 'Open your unlocked Week 1 demo safety case file', done: demoCompletedCount > 0 },
+          { text: 'Check the 4 facts, confirm seriousness, and write a short summary', done: demoCompletedCount >= 1 },
+          { text: 'Complete both free demo cases, then request Student upgrade for Admin approval', done: isDemoComplete },
+        ]
+      : activeStageIdx === 0
       ? [
           { text: `Open your active Week ${Math.min(unlockedWeek, 11)} safety case file`, done: gradedPracticeCount > 0 },
           { text: 'Check the 4 facts, confirm seriousness, and write a short summary', done: gradedPracticeCount >= 2 },
@@ -280,44 +286,64 @@ export function OverviewDashboard({
       </section>
 
       {/* Free Demo Mode Banner for Leads */}
-      {isLead && (
-        <section className="bg-[#10B981]/10 border border-[#34D399]/40 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-mono font-semibold text-[#34D399] uppercase tracking-wider">
-              Free Demo Mode · {demoCompletedCount}/{demoTotalCount} Demo Cases Graded
-              {demoAvgScore !== null ? ` · Avg ${demoAvgScore}%` : ''}
-            </p>
-            <h2 className="text-base font-semibold text-[#F3F6FA]">
-              {isDemoComplete
-                ? 'Great work! You completed both free demo cases.'
-                : 'Preview our real 8-tab pharmacovigilance workbench'}
-            </h2>
-            <p className="text-xs text-[#CBD5E1] max-w-2xl leading-relaxed">
-              {isDemoComplete
-                ? 'Your demo scores are saved. Enroll with our admissions team to unlock the remaining 31 safety cases, Project 1 (12 Literature Articles), Project 2 (Ops & Quality Desk), and the 360-Q Final Exam.'
-                : 'Complete the 2 unlocked Week 1 foundational cases to experience our exact workflow and instant grading. Weeks 2–12 and both practical projects stay locked until your account is converted to an enrolled Student.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenCase(nextCaseId)}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
-            >
-              {isDemoComplete ? 'Review Demo Cases' : `Open ${nextCaseId}`}
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('assessment')}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#0F1114] border border-[#38BDF8]/40 rounded-lg hover:bg-[#38BDF8]/10 cursor-pointer whitespace-nowrap"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#38BDF8]" />
-              Unlock Full Program
-            </button>
-          </div>
-        </section>
-      )}
+      {isLead && (() => {
+        const isUpgradePending =
+          profile?.requestedRole === 'student' && profile?.approvalStatus === 'pending';
+        return (
+          <section
+            className={`border rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+              isUpgradePending
+                ? 'bg-[#F59E0B]/[0.08] border-[#FBBF24]/40'
+                : 'bg-[#10B981]/10 border-[#34D399]/40'
+            }`}
+          >
+            <div className="space-y-1">
+              <p
+                className={`text-[11px] font-mono font-semibold uppercase tracking-wider ${
+                  isUpgradePending ? 'text-[#FBBF24]' : 'text-[#34D399]'
+                }`}
+              >
+                {isUpgradePending
+                  ? `Upgrade Pending Admin Approval · ${demoCompletedCount}/${demoTotalCount} Demo Cases Graded`
+                  : `Free Demo Mode · ${demoCompletedCount}/${demoTotalCount} Demo Cases Graded`}
+                {demoAvgScore !== null ? ` · Avg ${demoAvgScore}%` : ''}
+              </p>
+              <h2 className="text-base font-semibold text-[#F3F6FA]">
+                {isUpgradePending
+                  ? 'Your Student upgrade request is being reviewed by an Admin.'
+                  : isDemoComplete
+                  ? 'Great work! You completed both free demo cases.'
+                  : 'Preview our real 8-tab pharmacovigilance workbench'}
+              </h2>
+              <p className="text-xs text-[#CBD5E1] max-w-2xl leading-relaxed">
+                {isUpgradePending
+                  ? 'While you wait for Admin approval, your 2 Free Demo cases stay open. Once approved, all 33 safety cases, Projects 1–2, and the 360-Q Final Exam unlock automatically with your demo grades preserved.'
+                  : isDemoComplete
+                  ? 'Your demo scores are saved. Already enrolled with a counsellor? Request your Student upgrade to unlock the remaining 31 safety cases, Project 1, Project 2, and the 360-Q Final Exam.'
+                  : 'Complete the 2 unlocked Week 1 foundational cases to experience our exact workflow and instant grading. Weeks 2–12 and both practical projects stay locked until an Admin approves your Student upgrade.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenCase(nextCaseId)}
+                className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
+              >
+                {isDemoComplete ? 'Review Demo Cases' : `Open ${nextCaseId}`}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('assessment')}
+                className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#0F1114] border border-[#38BDF8]/40 rounded-lg hover:bg-[#38BDF8]/10 cursor-pointer whitespace-nowrap"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#38BDF8]" />
+                {isUpgradePending ? 'View Upgrade Status' : 'Upgrade to Student'}
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Unread Reminders Banner from Trainer / Org Admin */}
       {unreadReminders.length > 0 && (

@@ -55,6 +55,7 @@ function AppContent() {
     isPendingApproval,
     isRejected,
     isLead,
+    isOrgAdmin,
     resendVerificationEmail,
     checkEmailVerification,
     refreshProfile,
@@ -368,8 +369,14 @@ function AppContent() {
             )
           ) : activeView === 'guide' ? (
             <PlatformGuide onNavigate={setActiveView} />
-          ) : (
+          ) : isOrgAdmin ? (
             <OrgAdminPortal />
+          ) : (
+            <OverviewDashboard
+              onNavigate={setActiveView}
+              onOpenCase={handleOpenCase}
+              onOpenWeek={handleOpenWeek}
+            />
           )}
         </Suspense>
       )}

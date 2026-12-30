@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -38,6 +38,7 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
   const [tab, setTab] = useState<HubTab>('quiz');
   const [vivaChecks, setVivaChecks] = useState<Record<string, boolean>>(assessment.vivaSelfChecks || {});
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   // Interactive Signal Detection 2x2 table
   const [selectedSigIdx, setSelectedSigIdx] = useState(0);
@@ -46,6 +47,11 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
   const [cellC, setCellC] = useState(SIGNAL_SCENARIOS[0].c);
   const [cellD, setCellD] = useState(SIGNAL_SCENARIOS[0].d);
   const [sigNotes, setSigNotes] = useState(assessment.signalNotes || '');
+
+  useEffect(() => {
+    setVivaChecks(assessment.vivaSelfChecks || {});
+    setSigNotes(assessment.signalNotes || '');
+  }, [assessment.vivaSelfChecks, assessment.signalNotes]);
 
   const sigStats = useMemo(
     () => calculateDisproportionality(cellA, cellB, cellC, cellD),
@@ -56,12 +62,17 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
 
   const handleSaveSignal = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       await saveAssessment({
         ...assessment,
         signalLabCompleted: true,
         signalNotes: sigNotes,
       });
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Could not save Signal Lab summary. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
@@ -69,11 +80,16 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
 
   const handleSaveViva = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       await saveAssessment({
         ...assessment,
         vivaSelfChecks: vivaChecks,
       });
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Could not save viva checklist. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
@@ -109,6 +125,19 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
           ))}
         </div>
       </div>
+
+      {saveError && (
+        <div className="no-print p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex items-center justify-between gap-3">
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError('')}
+            className="text-[#FECDD3] hover:text-white font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Tab 1: Closed Timed & Shuffled 360-Question Exam (kept mounted to preserve active timer/answers) */}
       <div className={tab === 'quiz' ? '' : 'hidden'}>
@@ -165,22 +194,22 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
                     <td className="p-3 font-semibold text-[#F3F6FA]">Target Drug</td>
                     <td className="p-3">
                       <label className="text-[10px] text-[#7A8597] block mb-1">Cell a</label>
-                      <input type="number" min={0} value={cellA} onChange={(e) => setCellA(Number(e.target.value))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
+                      <input type="number" min={0} step={1} value={cellA} onChange={(e) => setCellA(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
                     </td>
                     <td className="p-3">
                       <label className="text-[10px] text-[#7A8597] block mb-1">Cell b</label>
-                      <input type="number" min={0} value={cellB} onChange={(e) => setCellB(Number(e.target.value))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
+                      <input type="number" min={0} step={1} value={cellB} onChange={(e) => setCellB(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
                     </td>
                   </tr>
                   <tr>
                     <td className="p-3 font-semibold text-[#F3F6FA]">All Other Drugs</td>
                     <td className="p-3">
                       <label className="text-[10px] text-[#7A8597] block mb-1">Cell c</label>
-                      <input type="number" min={0} value={cellC} onChange={(e) => setCellC(Number(e.target.value))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
+                      <input type="number" min={0} step={1} value={cellC} onChange={(e) => setCellC(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
                     </td>
                     <td className="p-3">
                       <label className="text-[10px] text-[#7A8597] block mb-1">Cell d</label>
-                      <input type="number" min={0} value={cellD} onChange={(e) => setCellD(Number(e.target.value))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
+                      <input type="number" min={0} step={1} value={cellD} onChange={(e) => setCellD(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className="w-24 px-2 py-1 font-mono bg-[#16191F] text-[#F3F6FA] border border-[#2A303B] rounded tabular-nums" />
                     </td>
                   </tr>
                 </tbody>

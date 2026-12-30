@@ -17,6 +17,8 @@ import { LITERATURE_ABSTRACTS } from '../data/literatureAndQuiz';
 import { db, PRIMARY_ADMIN_EMAIL } from './firebase';
 import {
   computeDaysInactive,
+  computeLiteraturePoints,
+  computeOpsPoints,
   computeWeekUnlockStatus,
   INACTIVITY_THRESHOLD_DAYS,
   MIN_PASS_ACCURACY_TO_UNLOCK,
@@ -286,6 +288,8 @@ export async function approveUserProfile(
       uid: target.uid,
       name: target.fullName,
     });
+  } else if (target.role === 'lead') {
+    await convertLeadToStudent(actor, target);
   } else {
     await updateDoc(doc(db, 'users', target.uid), {
       approvalStatus: 'approved',
@@ -305,6 +309,21 @@ export async function rejectUserProfile(
 ): Promise<void> {
   if (target.requestedRole === 'admin' && !actor.isSuperAdmin) {
     throw new Error('Only Super Admins can reject Admin requests.');
+  }
+  if (target.role === 'lead') {
+    await updateDoc(doc(db, 'users', target.uid), {
+      requestedRole: 'lead',
+      approvalStatus: 'approved',
+      approvedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await logAuditEvent(
+      actor,
+      'DECLINE_LEAD_UPGRADE',
+      `Declined Student upgrade request for ${target.email} — account remains in Free Demo (Lead) mode.`,
+      { uid: target.uid, name: target.fullName }
+    );
+    return;
   }
   await updateDoc(doc(db, 'users', target.uid), {
     approvalStatus: 'rejected',
@@ -590,6 +609,12 @@ export async function resetStudentQuizAttempt(
       quizAnswers: {},
       quizSubmitted: false,
       quizScore: 0,
+      quizBestScore: 0,
+      quizAttempts: 0,
+      quizAttemptSeed: '',
+      quizTimeSpentSec: 0,
+      quizCorrectCount: 0,
+      quizTotalQuestions: 0,
     };
     await updateDoc(ref, {
       quizScore: 0,
@@ -764,7 +789,9 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
       let stuckLabel = '12-Week Task & 2 Projects completed';
       if (storedRole === 'lead') {
         stuckLabel =
-          demoCompletedCount >= DEMO_CASE_IDS.length
+          requestedRole === 'student' && approvalStatus === 'pending'
+            ? 'Upgrade Requested · Waiting for Admin approval'
+            : demoCompletedCount >= DEMO_CASE_IDS.length
             ? `Demo Complete (${demoCompletedCount}/${DEMO_CASE_IDS.length}) · Ready to convert`
             : `Free Demo · ${demoCompletedCount}/${DEMO_CASE_IDS.length} cases graded`;
       } else if (approvalStatus === 'pending') {
@@ -812,9 +839,37 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
           ? avgPractice * 0.5 + finalExamScore * 0.5
           : avgPractice * coverageBonus;
       const icsrPts = Math.min(35, Math.round((icsrRaw / 100) * 35));
-      const litPts = Math.min(15, Math.round((screenedCount / Math.max(1, LITERATURE_ABSTRACTS.length)) * 15));
-      const opsPts = opsSnap.exists()
-        ? Math.min(20, Math.round((Math.min(1, opsCapaCount / 2) * 0.5 + (opsQcCount > 0 ? 0.5 : 0)) * 20))
+      let litPayload: { screenings?: Record<string, { abstractId?: string; decision?: string }> } | undefined;
+      if (litSnap.exists()) {
+        try {
+          litPayload = JSON.parse(String(litSnap.data().payloadJson || '{}'));
+        } catch {
+          litPayload = undefined;
+        }
+      }
+      let opsPayload:
+        | {
+            reconciliation?: Array<{ reconciled?: boolean }>;
+            qcErrors?: Array<{ status?: string }>;
+            capas?: Array<unknown>;
+            handoverNotes?: string;
+          }
+        | undefined;
+      if (opsSnap.exists()) {
+        try {
+          opsPayload = JSON.parse(String(opsSnap.data().payloadJson || '{}'));
+        } catch {
+          opsPayload = undefined;
+        }
+      }
+
+      const litPts = litPayload?.screenings
+        ? computeLiteraturePoints(litPayload.screenings, LITERATURE_ABSTRACTS)
+        : Math.min(15, Math.round((screenedCount / Math.max(1, LITERATURE_ABSTRACTS.length)) * 0.4 * 15));
+      const opsPts = opsPayload
+        ? computeOpsPoints(opsPayload)
+        : opsSnap.exists()
+        ? Math.min(20, Math.round((Math.min(1, opsCapaCount / 2) * 0.25 + (opsQcCount > 0 ? 0.25 : 0)) * 20))
         : 0;
       const vivaPts = reviewsMap[uDoc.id]
         ? Math.min(15, Math.round(reviewsMap[uDoc.id].vivaScore))
