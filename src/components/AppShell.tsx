@@ -314,7 +314,7 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="no-print sticky top-0 z-30 h-16 bg-[#0F1114]/90 backdrop-blur-md border-b border-white/[0.08] px-4 lg:px-6 flex items-center justify-between gap-4">
+        <header className="no-print sticky top-0 z-30 h-16 bg-[#0F1114]/90 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

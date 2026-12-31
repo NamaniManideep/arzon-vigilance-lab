@@ -375,7 +375,7 @@ export function IcsrWorkbench({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap max-w-full">
           <button
             type="button"
             onClick={handleReset}
@@ -479,7 +479,7 @@ export function IcsrWorkbench({
       /* Main Split Sandbox */
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT PANE: Pinned Source Document, SmPC & Clock */}
-        <section className="no-print xl:col-span-5 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden xl:sticky xl:top-20">
+        <section className="no-print xl:col-span-5 min-w-0 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden xl:sticky xl:top-20">
           <div className="px-4 py-3 border-b border-white/[0.08] bg-[#12151A]">
             <div className="flex items-start justify-between gap-2 mb-2.5">
               <div className="min-w-0">
@@ -492,27 +492,32 @@ export function IcsrWorkbench({
                 </h2>
               </div>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-[#0F1114] border border-[#2A303B] rounded-lg">
-              {(
-                [
-                  { id: 'source', label: 'Source Report' },
-                  { id: 'smpc', label: 'SmPC / IB Excerpt' },
-                  { id: 'clock', label: 'Timeline Clock' },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSourceTab(t.id)}
-                  className={`btn-tactile flex-1 px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-                    sourceTab === t.id
-                      ? 'bg-[#38BDF8] text-[#08111A] font-semibold'
-                      : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+            <div className="overflow-x-auto max-w-full overscroll-x-contain bg-[#0F1114] border border-[#2A303B] rounded-lg">
+              <div className="flex items-center gap-1 p-1 min-w-max sm:min-w-0">
+                {(
+                  [
+                    { id: 'source', label: 'Source Report' },
+                    { id: 'smpc', label: 'SmPC / IB Excerpt' },
+                    { id: 'clock', label: 'Timeline Clock' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={(e) => {
+                      setSourceTab(t.id);
+                      e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                    }}
+                    className={`btn-tactile shrink-0 sm:flex-1 px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      sourceTab === t.id
+                        ? 'bg-[#38BDF8] text-[#08111A] font-semibold'
+                        : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -584,10 +589,10 @@ export function IcsrWorkbench({
         </section>
 
         {/* RIGHT PANE: 8-Step Structured Workbench */}
-        <section className="xl:col-span-7 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden print-full">
+        <section className="xl:col-span-7 min-w-0 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden print-full">
           {/* Workflow Stepper Tabs + Thin Progress Rail */}
           <div className="no-print border-b border-white/[0.08] bg-[#12151A]">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto max-w-full overscroll-x-contain">
               <div className="flex items-center px-2.5 py-2 gap-1 min-w-max">
                 {WORK_TABS.map((tab) => {
                   const active = workTab === tab.id;
@@ -596,8 +601,11 @@ export function IcsrWorkbench({
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setWorkTab(tab.id)}
-                      className={`btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      onClick={(e) => {
+                        setWorkTab(tab.id);
+                        e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                      }}
+                      className={`btn-tactile shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                         active
                           ? 'bg-[#38BDF8] text-[#08111A] font-semibold'
                           : 'text-[#A3ADBC] hover:bg-white/[0.05] hover:text-[#F3F6FA]'
@@ -1468,7 +1476,7 @@ export function IcsrWorkbench({
             )}
 
             {/* Step-by-Step Navigation Bar */}
-            <div className="no-print pt-5 mt-6 border-t border-white/[0.08] flex items-center justify-between gap-3">
+            <div className="no-print pt-5 mt-6 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 disabled={activeTabIdx === 0}

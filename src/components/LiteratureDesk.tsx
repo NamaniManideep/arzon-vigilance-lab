@@ -329,8 +329,8 @@ export function LiteratureDesk({
             'radial-gradient(ellipse 65% 110% at 88% 20%, rgba(56,189,248,0.14), transparent 62%), linear-gradient(120deg, #10141A 0%, #161B23 100%)',
         }}
       >
-        <div className="relative p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
+        <div className="relative p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="min-w-0">
             <p className="text-xs font-mono text-[#38BDF8] mb-1">
               Project 01 · LIT (Literature Screening) · 15% Assessment Weight
             </p>
@@ -344,7 +344,7 @@ export function LiteratureDesk({
               {stats.screened} / {LITERATURE_ABSTRACTS.length} screened · {stats.included} included · {stats.excluded} excluded · {stats.escalated} escalated · {stats.screened > 0 ? `${Math.round((stats.correct / stats.screened) * 100)}% accuracy vs rubric` : 'No accuracy yet'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             <button
               type="button"
               onClick={() => setShowAnswers((s) => !s)}

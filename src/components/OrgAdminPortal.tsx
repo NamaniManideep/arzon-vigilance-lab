@@ -758,15 +758,15 @@ export function OrgAdminPortal() {
   return (
     <div className="max-w-[1380px] mx-auto space-y-5">
       {/* Header */}
-      <div className="bg-[#16191F] border border-[#2A303B] rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+      <div className="bg-[#16191F] border border-[#2A303B] rounded-2xl p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="min-w-0">
           <p className="text-xs font-mono text-[#38BDF8] mb-1 inline-flex items-center gap-1.5">
             {isSuperAdmin && <Shield className="w-3.5 h-3.5 text-[#34D399]" />}
             {isSuperAdmin ? 'Super Admin' : 'Admin'} Portal · Includes Approvals, Monitoring &amp; Trainer Viva Mentoring
           </p>
           <h1 className="text-2xl font-semibold text-[#F3F6FA]">Unified Admin &amp; Trainer Portal</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
           <button
             type="button"
             onClick={() => setTab('approvals')}
@@ -837,7 +837,7 @@ export function OrgAdminPortal() {
       )}
 
       {/* KPI Strip (Direct 1-Tap Navigation) */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden divide-y xl:divide-y-0 xl:divide-x divide-[#2A303B]">
         <button
           type="button"
           onClick={() => setTab('approvals')}
@@ -997,7 +997,7 @@ export function OrgAdminPortal() {
                           </p>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 max-w-full">
                         <button
                           type="button"
                           disabled={busy}
@@ -1042,7 +1042,7 @@ export function OrgAdminPortal() {
                           {u.email} · {u.departmentTitle || 'Admin / Trainer'}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 max-w-full">
                         <button
                           type="button"
                           disabled={busy}
@@ -1113,7 +1113,7 @@ export function OrgAdminPortal() {
             </div>
           </div>
 
-          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#12151A] border-b border-white/[0.08] text-[#7A8597]">
                 <tr>
@@ -1329,7 +1329,7 @@ export function OrgAdminPortal() {
             </div>
           </div>
 
-          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
             <div className="p-4 border-b border-white/[0.08]">
               <h2 className="text-sm font-semibold text-[#F3F6FA]">
                 Free Demo Leads ({leadRows.length})
@@ -1598,7 +1598,7 @@ export function OrgAdminPortal() {
           </div>
 
           {/* Issued Passes Registry */}
-          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
             <div className="p-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-[#F3F6FA]">Issued Access Passes ({invites.length})</h3>
@@ -1775,7 +1775,7 @@ export function OrgAdminPortal() {
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            <div className="xl:col-span-7 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+            <div className="xl:col-span-7 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#12151A] border-b border-white/[0.08] text-[#7A8597]">
                   <tr>
@@ -2074,7 +2074,7 @@ export function OrgAdminPortal() {
         </div>
       ) : tab === 'team' ? (
         <div className="space-y-5">
-        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
           <div className="p-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[#F3F6FA]">Approved Admins &amp; Super Admins</h2>
@@ -2185,7 +2185,7 @@ export function OrgAdminPortal() {
         )}
         </div>
       ) : (
-        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
           <div className="p-4 border-b border-white/[0.08]">
             <h2 className="text-sm font-semibold text-[#F3F6FA]">Immutable Audit Log (Super Admin Only)</h2>
           </div>

@@ -272,8 +272,8 @@ const CAPA_TEMPLATE = {
             'radial-gradient(ellipse 65% 110% at 88% 20%, rgba(16,185,129,0.12), transparent 62%), radial-gradient(ellipse 50% 90% at 15% 100%, rgba(56,189,248,0.08), transparent 65%), linear-gradient(120deg, #10141A 0%, #161B23 100%)',
         }}
       >
-        <div className="relative p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
+        <div className="relative p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="min-w-0">
             <p className="text-xs font-mono text-[#38BDF8] mb-1">
               Project 02 · 20% Assessment Weight
             </p>
@@ -284,7 +284,7 @@ const CAPA_TEMPLATE = {
               Track SLA (Service Level Agreement) deadlines, Attempt 1–3 queries, QC (Quality Check) findings, and CAPA (Corrective &amp; Preventive Action) closure.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             <button
               type="button"
               onClick={exportQueueCsv}
@@ -320,7 +320,7 @@ const CAPA_TEMPLATE = {
       )}
 
       {/* Live Computed Operational Metrics + Project 2 Readiness */}
-      <div className="no-print grid grid-cols-2 lg:grid-cols-5 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
+      <div className="no-print grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y xl:divide-y-0 xl:divide-x divide-[#2A303B]">
         <div className="p-4">
           <p className="text-xs text-[#A3ADBC]">Desk Progress</p>
           <p className="font-mono text-2xl font-semibold text-[#38BDF8] tabular-nums mt-0.5">
@@ -353,8 +353,8 @@ const CAPA_TEMPLATE = {
       </div>
 
       {/* Tabs */}
-      <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden print-full">
-        <div className="no-print border-b border-white/[0.08] overflow-x-auto bg-[#12151A]">
+      <div className="min-w-0 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden print-full">
+        <div className="no-print border-b border-white/[0.08] overflow-x-auto max-w-full overscroll-x-contain bg-[#12151A]">
           <div className="flex items-center px-3 py-2 gap-1 min-w-max">
             {OPS_STEPS.map((t) => {
               const done = metrics.deskDone[t.id];
@@ -362,12 +362,13 @@ const CAPA_TEMPLATE = {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
                     setTab(t.id);
                     setFormError('');
                     setConfirmHandoverOverwrite(false);
+                    e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
                   }}
-                  className={`btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                  className={`btn-tactile shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                     tab === t.id ? 'bg-[#38BDF8] text-[#08111A] font-semibold' : 'text-[#A3ADBC] hover:text-[#F3F6FA] hover:bg-white/[0.05]'
                   }`}
                 >

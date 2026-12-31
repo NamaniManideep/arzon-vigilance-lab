@@ -271,8 +271,8 @@ export function SheetsTrackerDashboard({
     <div className="space-y-5">
       {/* Top Status & Connection Card */}
       <div className="bg-[#16191F] border border-[#2A303B] rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[#34D399]/12 border border-[#34D399]/35 flex items-center justify-center shrink-0">
               <FileSpreadsheet className="w-5 h-5 text-[#34D399]" />
             </div>
@@ -287,7 +287,7 @@ export function SheetsTrackerDashboard({
           </div>
 
           {connected && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
               <span className="text-xs text-[#CBD5E1] px-3 py-1.5 rounded-lg bg-[#0F1114] border border-[#2A303B]">
                 Connected: <strong className="text-[#34D399]">{accountEmail}</strong>
               </span>
@@ -535,7 +535,7 @@ export function SheetsTrackerDashboard({
 
       {/* Live Spreadsheet Metrics Dashboard */}
       {connected && loadingSheet && !snapshot && (
-        <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
@@ -574,7 +574,7 @@ export function SheetsTrackerDashboard({
           </div>
 
           {/* KPI Strip Read Directly From Sheet */}
-          <div className="grid grid-cols-2 lg:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y xl:divide-y-0 xl:divide-x divide-[#2A303B]">
             <div className="p-4">
               <p className="text-xs text-[#A3ADBC]">Sheet Students</p>
               <p className="font-mono text-2xl font-semibold text-[#F3F6FA] tabular-nums mt-0.5">

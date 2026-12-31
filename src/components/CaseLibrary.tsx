@@ -149,8 +149,8 @@ export function CaseLibrary({
             'radial-gradient(ellipse 65% 110% at 88% 15%, rgba(16,185,129,0.16), transparent 60%), radial-gradient(ellipse 55% 90% at 15% 100%, rgba(56,189,248,0.1), transparent 65%), linear-gradient(120deg, #10141A 0%, #161B23 100%)',
         }}
       >
-        <div className="relative p-6 lg:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div>
+        <div className="relative p-5 sm:p-6 lg:p-8 flex flex-col xl:flex-row xl:items-end justify-between gap-4">
+          <div className="min-w-0">
             <p className="text-xs font-mono text-[#34D399] mb-1.5">
               {isLead
                 ? `Free Demo · ${demoTotalCount} of ${totals.total} Cases Unlocked`
@@ -172,7 +172,7 @@ export function CaseLibrary({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 max-w-full">
             {isTrainer && (
               <button
                 type="button"
@@ -190,7 +190,7 @@ export function CaseLibrary({
             <button
               type="button"
               onClick={() => onOpenCase(nextCase.id)}
-              className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
+              className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer max-w-full"
             >
               <Sparkles className="w-4 h-4" />
               {isLead ? `Open Demo: ${nextCase.id}` : `Resume W${nextCase.weekNumber}: ${nextCase.id}`}
@@ -271,7 +271,7 @@ export function CaseLibrary({
             </button>
           )}
         </div>
-        <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+        <div className="flex items-stretch gap-2 overflow-x-auto max-w-full overscroll-x-contain pb-1">
           <button
             type="button"
             onClick={() => handleSelectWeek('all')}
@@ -367,7 +367,7 @@ export function CaseLibrary({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex bg-[#16191F] border border-[#2A303B] rounded-lg p-0.5 overflow-x-auto">
+          <div className="inline-flex max-w-full bg-[#16191F] border border-[#2A303B] rounded-lg p-0.5 overflow-x-auto overscroll-x-contain">
             {([
               { id: 'all', label: 'All' },
               { id: 'unlocked', label: 'Unlocked' },
@@ -378,8 +378,11 @@ export function CaseLibrary({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setStatusFilter(opt.id)}
-                className={`btn-tactile px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                onClick={(e) => {
+                  setStatusFilter(opt.id);
+                  e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                }}
+                className={`btn-tactile shrink-0 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                   statusFilter === opt.id
                     ? 'bg-[#38BDF8] text-[#08111A] font-semibold'
                     : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
@@ -601,7 +604,7 @@ export function CaseLibrary({
                           </p>
                         </div>
 
-                        <div className="pt-4 border-t border-white/[0.07] flex items-center justify-between gap-3">
+                        <div className="pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2.5">
                           <span className={`text-[11px] font-mono tabular-nums ${!unlocked ? 'text-[#475569]' : 'text-[#7A8597]'}`}>
                             {c.country}
                           </span>

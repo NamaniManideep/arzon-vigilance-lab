@@ -121,7 +121,7 @@ export function PlatformGuide({ onNavigate }: PlatformGuideProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2 shrink-0">
+        <div className="flex flex-wrap gap-2 max-w-full">
           <button
             type="button"
             onClick={() => onNavigate('library')}

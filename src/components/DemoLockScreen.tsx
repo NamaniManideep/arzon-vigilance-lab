@@ -174,7 +174,7 @@ export function DemoLockScreen({ featureName, onOpenDemoCase }: DemoLockScreenPr
             </p>
           </div>
 
-          <div className="bg-[#0F1114] border border-[#2A303B] rounded-xl p-4 min-w-[190px] shrink-0 text-center">
+          <div className="bg-[#0F1114] border border-[#2A303B] rounded-xl p-4 w-full md:w-auto md:min-w-[190px] shrink-0 text-center">
             <p className="text-[11px] font-medium text-[#94A3B8]">Demo Progress</p>
             <p className="font-mono text-2xl font-bold text-[#34D399] tabular-nums mt-1">
               {demoCompletedCount} / {demoTotalCount}

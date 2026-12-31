@@ -326,12 +326,12 @@ export function OverviewDashboard({
             'radial-gradient(ellipse 65% 110% at 88% 20%, rgba(16,185,129,0.14), transparent 62%), radial-gradient(ellipse 55% 90% at 15% 100%, rgba(56,189,248,0.11), transparent 65%), linear-gradient(120deg, #11151B 0%, #161B23 100%)',
         }}
       >
-        <div className="relative p-6 lg:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
-          <div>
+        <div className="relative p-5 sm:p-6 lg:p-8 flex flex-col xl:flex-row xl:items-end justify-between gap-5">
+          <div className="min-w-0">
             <p className="text-xs font-medium text-[#CBD5E1] mb-1.5">
               {isLead ? 'Free Demo Access' : profile?.degree} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> {profile?.cohort} <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Target: {profile?.targetRole}
             </p>
-            <h1 className="text-3xl lg:text-[2.35rem] font-semibold text-[#F3F6FA]">
+            <h1 className="text-2xl sm:text-3xl lg:text-[2.35rem] font-semibold text-[#F3F6FA]">
               Welcome{isLead ? '' : ' back'}, <span className="text-[#38BDF8]">{profile?.fullName || 'Learner'}</span>
             </h1>
             <p className="text-xs text-[#A3ADBC] mt-2 max-w-lg">
@@ -340,11 +340,11 @@ export function OverviewDashboard({
                 : "Resume your active week's simulated safety cases, take the shuffled 360-question timed exam, or log QC quality actions."}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-auto max-w-full">
             <button
               type="button"
               onClick={() => onNavigate('library')}
-              className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#F3F6FA] bg-[#16191F]/90 border border-white/15 rounded-lg hover:border-[#38BDF8]/50 hover:bg-[#1E232B] cursor-pointer whitespace-nowrap shrink-0"
+              className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#F3F6FA] bg-[#16191F]/90 border border-white/15 rounded-lg hover:border-[#38BDF8]/50 hover:bg-[#1E232B] cursor-pointer whitespace-nowrap"
             >
               <FolderOpen className="w-4 h-4 text-[#38BDF8]" />
               {isLead ? 'View Demo Cases' : 'Open ICSR Workbench'}
@@ -352,7 +352,7 @@ export function OverviewDashboard({
             <button
               type="button"
               onClick={() => (isLead ? onOpenCase(nextCaseId) : onOpenWeek(unlockedWeek))}
-              className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
+              className="btn-tactile inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
             >
               {isLead ? (isDemoComplete ? 'Review Demo Case' : 'Start Demo Case') : `Resume Week ${unlockedWeek}`}
               <ArrowRight className="w-4 h-4" />
@@ -367,13 +367,13 @@ export function OverviewDashboard({
           profile?.requestedRole === 'student' && profile?.approvalStatus === 'pending';
         return (
           <section
-            className={`border rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+            className={`border rounded-2xl p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 ${
               isUpgradePending
                 ? 'bg-[#F59E0B]/[0.08] border-[#FBBF24]/40'
                 : 'bg-[#10B981]/10 border-[#34D399]/40'
             }`}
           >
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <p
                 className={`text-[11px] font-mono font-semibold uppercase tracking-wider ${
                   isUpgradePending ? 'text-[#FBBF24]' : 'text-[#34D399]'
@@ -399,7 +399,7 @@ export function OverviewDashboard({
                   : 'Complete the 2 unlocked Week 1 foundational cases to experience our exact workflow and instant grading. Weeks 2–12 and both practical projects stay locked until an Admin approves your Student upgrade.'}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 max-w-full">
               <button
                 type="button"
                 onClick={() => onOpenCase(nextCaseId)}
@@ -470,8 +470,8 @@ export function OverviewDashboard({
           />
 
           {/* Top Header Bar */}
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1">
+          <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono">
                 <span style={{ color: selectedStage.accent }} className="font-semibold">
                   Your 4-Step Journey Path · Learn it · Do it · Prove it
@@ -489,7 +489,7 @@ export function OverviewDashboard({
               </h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
               {selectedStageIdx !== activeStageIdx && (
                 <button
                   type="button"

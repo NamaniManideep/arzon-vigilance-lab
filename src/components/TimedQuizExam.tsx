@@ -564,7 +564,7 @@ export function TimedQuizExam({
               })}
             </div>
 
-            <div className="pt-5 border-t border-white/[0.08] flex items-center justify-between gap-3">
+            <div className="pt-5 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 disabled={currentIdx === 0}
@@ -722,7 +722,7 @@ export function TimedQuizExam({
       {/* Category Breakdown */}
       <section className="bg-[#16191F] border border-[#2A303B] rounded-xl p-6 space-y-4">
         <h3 className="text-base font-semibold text-[#F3F6FA]">Performance by Syllabus Category</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
           {categoryBreakdown.map((c) => (
             <div key={c.category} className="p-4 rounded-xl bg-[#0F1114] border border-[#2A303B]">
               <p className="text-xs font-medium text-[#CBD5E1] mb-1 truncate">{c.category}</p>

@@ -141,7 +141,7 @@ export function AssessmentHub({
           <p className="text-xs font-mono text-[#38BDF8] mb-1">Weeks 1–2, 11 &amp; 12 Competency Modules</p>
           <h1 className="text-2xl font-semibold text-[#F3F6FA]">Exam, Signal Lab &amp; Transcript</h1>
         </div>
-        <div className="flex items-center gap-1 p-1 bg-[#0F1114] border border-[#2A303B] rounded-lg overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-[#0F1114] border border-[#2A303B] rounded-lg overflow-x-auto max-w-full min-w-0 overscroll-x-contain">
           {(
             [
               { id: 'quiz', label: 'Timed Exam (15%)' },
@@ -153,8 +153,11 @@ export function AssessmentHub({
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
-              className={`btn-tactile px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+              onClick={(e) => {
+                setTab(t.id);
+                e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+              }}
+              className={`btn-tactile shrink-0 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                 tab === t.id ? 'bg-[#38BDF8] text-[#08111A] font-semibold' : 'text-[#A3ADBC] hover:text-[#F3F6FA]'
               }`}
             >
