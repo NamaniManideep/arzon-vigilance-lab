@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -29,7 +29,6 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import {
   approveUserProfile,
@@ -49,16 +48,15 @@ import {
   revokeAdminAccess,
   revokeStudentInvite,
   runCleanSlateReset,
+  saveTrainerEvaluationBatch,
   sendStudentReminder,
   switchAccountCategory,
-  updateStudentCohort,
-  updateStudentRecommendation,
   type CleanSlateSummary,
   type StaffActor,
   type StudentCohortRow,
 } from '../lib/adminOps';
-import { db, PRIMARY_ADMIN_EMAIL } from '../lib/firebase';
-import { INACTIVITY_THRESHOLD_DAYS } from '../lib/pvEngine';
+import { PRIMARY_ADMIN_EMAIL } from '../lib/firebase';
+import { downloadTextFile, INACTIVITY_THRESHOLD_DAYS } from '../lib/pvEngine';
 import {
   DEMO_CASE_IDS,
   type AuditLogRecord,
@@ -149,6 +147,38 @@ export function OrgAdminPortal() {
     window.setTimeout(() => setToast((prev) => (prev === msg ? '' : prev)), 3500);
   };
 
+  const hasAutoSwitchedTabRef = useRef(false);
+  const selectedUidRef = useRef(selectedUid);
+  const alertDismissedRef = useRef(alertDismissed);
+
+  useEffect(() => {
+    selectedUidRef.current = selectedUid;
+  }, [selectedUid]);
+
+  useEffect(() => {
+    alertDismissedRef.current = alertDismissed;
+  }, [alertDismissed]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (leadNoteTarget) {
+        if (!busy) setLeadNoteTarget(null);
+      } else if (convertTarget) {
+        if (!busy) setConvertTarget(null);
+      } else if (resetModalOpen) {
+        if (!busy) setResetModalOpen(false);
+      } else if (confirmAction) {
+        if (!busy) setConfirmAction(null);
+      } else if (alertPopupOpen) {
+        setAlertPopupOpen(false);
+        setAlertDismissed(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [leadNoteTarget, convertTarget, resetModalOpen, confirmAction, alertPopupOpen, busy]);
+
   const refresh = useCallback(async () => {
     if (!isOrgAdmin) {
       setLoading(false);
@@ -168,16 +198,19 @@ export function OrgAdminPortal() {
       setSuperAdmins(data.superAdmins);
       setAuditLogs(data.auditLogs);
       setInvites(inviteList);
-      if (data.rows.length > 0 && !selectedUid) {
+      if (data.rows.length > 0 && !selectedUidRef.current) {
         const firstStudent = data.rows.find((r) => r.profile.role === 'student') || data.rows[0];
         setSelectedUid(firstStudent.profile.uid);
       }
-      if (data.rows.some((r) => r.isInactive) && !alertDismissed) {
+      if (data.rows.some((r) => r.isInactive) && !alertDismissedRef.current) {
         setAlertPopupOpen(true);
       }
-      // Surface Approvals Queue first if there are pending requests on initial load
-      if (loading && (data.pendingStudents.length > 0 || (isSuperAdmin && data.pendingAdmins.length > 0))) {
-        setTab('approvals');
+      // Surface Approvals Queue first once on initial load if there are pending requests
+      if (!hasAutoSwitchedTabRef.current) {
+        hasAutoSwitchedTabRef.current = true;
+        if (data.pendingStudents.length > 0 || (isSuperAdmin && data.pendingAdmins.length > 0)) {
+          setTab('approvals');
+        }
       }
     } catch (err) {
       console.error(err);
@@ -185,12 +218,11 @@ export function OrgAdminPortal() {
     } finally {
       setLoading(false);
     }
-  }, [isOrgAdmin, isSuperAdmin, selectedUid, alertDismissed, loading]);
+  }, [isOrgAdmin, isSuperAdmin]);
 
   useEffect(() => {
     refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOrgAdmin, isSuperAdmin]);
+  }, [refresh]);
 
   const leadRows = useMemo(
     () => rows.filter((r) => r.profile.role === 'lead'),
@@ -372,13 +404,11 @@ export function OrgAdminPortal() {
     const csv = [header, ...exportRows]
       .map((line) => line.map(csvCell).join(','))
       .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `arzon_vigilance_lab_contacts_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(
+      `arzon_vigilance_lab_contacts_${new Date().toISOString().slice(0, 10)}.csv`,
+      csv,
+      'text/csv;charset=utf-8;'
+    );
     showToast(`Exported ${exportRows.length} contact record${exportRows.length === 1 ? '' : 's'} (Leads & Students CSV)`);
   };
 
@@ -459,18 +489,21 @@ export function OrgAdminPortal() {
     if (!firebaseUser || !actor || !active) return;
     setBusy(true);
     try {
-      await setDoc(doc(db, 'trainerReviews', active.profile.uid), {
+      const nextCohort =
+        cohortInput.trim() && cohortInput.trim() !== active.profile.cohort
+          ? cohortInput.trim()
+          : undefined;
+      await saveTrainerEvaluationBatch({
+        actor,
         studentUid: active.profile.uid,
-        trainerUid: firebaseUser.uid,
-        vivaScore: Math.max(0, Math.min(15, Number(vivaScore) || 0)),
-        notes: vivaNotes.slice(0, 4000),
+        studentName: active.profile.fullName,
+        vivaScore,
+        notes: vivaNotes,
         completionStatus,
-        updatedAt: serverTimestamp(),
+        recommendationTag: recTag,
+        leadershipNote,
+        cohort: nextCohort,
       });
-      await updateStudentRecommendation(actor, active.profile.uid, active.profile.fullName, recTag, leadershipNote);
-      if (cohortInput.trim() && cohortInput.trim() !== active.profile.cohort) {
-        await updateStudentCohort(actor, active.profile.uid, active.profile.fullName, cohortInput);
-      }
       showToast(`Saved viva evaluation & updates for ${active.profile.fullName}`);
       await refresh();
     } catch (err) {

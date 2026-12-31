@@ -15,9 +15,15 @@ import {
   createBlankIcsrPayload,
   generateE2bR3TrainingXml,
   gradeIcsrSubmission,
+  resolvePreservedCaseScore,
   safeSerializeJson,
 } from './pvEngine.ts';
-import { buildShuffledExam, EXAM_QUESTION_COUNT } from './quizEngine.ts';
+import {
+  buildShuffledExam,
+  computeElapsedSeconds,
+  computeRemainingSeconds,
+  EXAM_QUESTION_COUNT,
+} from './quizEngine.ts';
 
 test('SYNTHETIC_CASES has 33 unique cases spanning Weeks 1-12', () => {
   assert.equal(SYNTHETIC_CASES.length, 33);
@@ -326,5 +332,69 @@ test('All valid SYNTHETIC_CASES match exact MedDRA code+PT pair and xmlEscape ha
   p.narrative = `Patient's reaction <tag> & "quote"`;
   const xml = generateE2bR3TrainingXml(c, p);
   assert.ok(xml.includes('Patient&apos;s reaction &lt;tag&gt; &amp; &quot;quote&quot;'));
+});
+
+test('Blank meddraPtCode fails grading even when meddraPt text matches gold term', () => {
+  const c101 = SYNTHETIC_CASES.find((c) => c.id === 'PV-CASE-101');
+  assert.ok(c101);
+  const p = createBlankIcsrPayload(c101);
+  p.isValidIcsr = 'yes';
+  p.dayZero = c101.gold.dayZero;
+  p.meddraPt = c101.gold.primaryPtTerm;
+  p.meddraPtCode = '';
+
+  const res = gradeIcsrSubmission(c101, p);
+  const meddraItem = res.items.find((i) => i.field === 'meddraPt');
+  assert.ok(meddraItem);
+  assert.equal(meddraItem.passed, false);
+
+  p.meddraPtCode = c101.gold.primaryPtCode;
+  const fixed = gradeIcsrSubmission(c101, p);
+  assert.equal(fixed.items.find((i) => i.field === 'meddraPt')?.passed, true);
+});
+
+test('resolvePreservedCaseScore protects graded scores from draft saves and lower retries', () => {
+  const existing = {
+    status: 'graded' as const,
+    accuracyScore: 84,
+    criticalErrorCount: 0,
+  };
+  assert.deepEqual(resolvePreservedCaseScore(existing, 20, 4, false), {
+    status: 'graded',
+    accuracyScore: 84,
+    criticalErrorCount: 0,
+  });
+  assert.deepEqual(resolvePreservedCaseScore(existing, 55, 2, true), {
+    status: 'graded',
+    accuracyScore: 84,
+    criticalErrorCount: 0,
+  });
+  assert.deepEqual(resolvePreservedCaseScore(existing, 92, 0, true), {
+    status: 'graded',
+    accuracyScore: 92,
+    criticalErrorCount: 0,
+  });
+  assert.deepEqual(resolvePreservedCaseScore(undefined, 40, 2, false), {
+    status: 'draft',
+    accuracyScore: 40,
+    criticalErrorCount: 2,
+  });
+  assert.deepEqual(resolvePreservedCaseScore(undefined, 78, 0, true), {
+    status: 'graded',
+    accuracyScore: 78,
+    criticalErrorCount: 0,
+  });
+});
+
+test('computeRemainingSeconds and computeElapsedSeconds track wall-clock time accurately', () => {
+  const start = 1_000_000;
+  const duration = 1200;
+  assert.equal(computeRemainingSeconds(start, duration, start), 1200);
+  assert.equal(computeRemainingSeconds(start, duration, start + 300_000), 900);
+  assert.equal(computeRemainingSeconds(start, duration, start + 1_500_000), 0);
+  assert.equal(computeRemainingSeconds(start, duration, start - 50_000), 1200);
+  assert.equal(computeElapsedSeconds(start, duration, start), 1);
+  assert.equal(computeElapsedSeconds(start, duration, start + 45_200), 45);
+  assert.equal(computeElapsedSeconds(start, duration, start + 2_000_000), 1200);
 });
 

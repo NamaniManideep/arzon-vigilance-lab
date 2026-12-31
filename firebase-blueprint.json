@@ -9,7 +9,7 @@
         "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "mobileNumber": { "type": "string", "minLength": 7, "maxLength": 20 },
-        "role": { "type": "string", "enum": ["lead", "student", "admin"] },
+        "role": { "type": "string", "enum": ["lead", "student", "trainer", "admin"], "description": "Active role ('trainer' retained for legacy rule compatibility; new accounts use 'lead', 'student', or 'admin')." },
         "requestedRole": { "type": "string", "enum": ["lead", "student", "admin"] },
         "isSuperAdmin": { "type": "boolean" },
         "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
@@ -97,10 +97,20 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "quizScore": { "type": "number" },
         "signalLabCompleted": { "type": "boolean" },
-        "payloadJson": { "type": "string", "maxLength": 40000 },
+        "payloadJson": { "type": "string", "maxLength": 60000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "quizScore", "signalLabCompleted", "payloadJson", "updatedAt"]
+    },
+    "SuperAdminSeatConfig": {
+      "title": "Super Admin Seat Tracker",
+      "description": "Tracks the hard-capped 2 Super Admin UIDs under orgConfig/superAdmins.",
+      "type": "object",
+      "properties": {
+        "uids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 2 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uids", "updatedAt"]
     },
     "TrainerReview": {
       "title": "Admin / Mentor Viva Review",
@@ -181,8 +191,18 @@
       "description": "ICSR case drafts and grades."
     },
     "/users/{userId}/workspace/{docId}": {
-      "schema": { "$ref": "#/entities/LiteratureState" },
-      "description": "Literature (12 articles), Ops & Quality, and Exam workspace documents."
+      "schema": {
+        "oneOf": [
+          { "$ref": "#/entities/LiteratureState" },
+          { "$ref": "#/entities/OpsQualityState" },
+          { "$ref": "#/entities/AssessmentState" }
+        ]
+      },
+      "description": "Workspace documents restricted by rules to docId in ['literature', 'ops', 'assessment'] (up to 60,000 byte payloadJson)."
+    },
+    "/orgConfig/superAdmins": {
+      "schema": { "$ref": "#/entities/SuperAdminSeatConfig" },
+      "description": "Hard-capped Super Admin seat tracker (1–2 UIDs)."
     },
     "/trainerReviews/{studentUid}": {
       "schema": { "$ref": "#/entities/TrainerReview" },

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { CheckCircle2, Clock, LogOut, MailCheck, RefreshCw, ShieldAlert } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, LogOut, MailCheck, RefreshCw, ShieldAlert } from 'lucide-react';
 import { AppShell } from './components/AppShell';
 import { ArzonBrandLockup } from './components/ArzonBrand';
 import { AuthOnboarding } from './components/AuthOnboarding';
@@ -61,7 +61,7 @@ function AppContent() {
     refreshProfile,
     signOut,
   } = useAuth();
-  const { loading, isCaseUnlocked } = useWorkspace();
+  const { loading, loadError, retryLoad, isCaseUnlocked } = useWorkspace();
   const initialRoute = parseHashRoute();
   const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
   const [selectedCaseId, setSelectedCaseId] = useState<string>(
@@ -70,10 +70,53 @@ function AppContent() {
       : SYNTHETIC_CASES[0].id
   );
   const [libraryFocusWeek, setLibraryFocusWeek] = useState<number | 'all'>('all');
+  const [dirtyIcsr, setDirtyIcsr] = useState(false);
+  const [dirtyLit, setDirtyLit] = useState(false);
+  const [dirtyOps, setDirtyOps] = useState(false);
+  const [examActive, setExamActive] = useState(false);
+  const [pendingLeave, setPendingLeave] = useState<{
+    reason: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [checking, setChecking] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState('');
   const [verifyError, setVerifyError] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+
+  const handleIcsrDirty = useCallback((d: boolean) => setDirtyIcsr(d), []);
+  const handleLitDirty = useCallback((d: boolean) => setDirtyLit(d), []);
+  const handleOpsDirty = useCallback((d: boolean) => setDirtyOps(d), []);
+  const handleExamActive = useCallback((a: boolean) => setExamActive(a), []);
+
+  const currentLeaveReason =
+    activeView === 'icsr' && dirtyIcsr
+      ? 'unsaved edits in this case'
+      : activeView === 'literature' && dirtyLit
+      ? 'unsaved Literature Desk changes'
+      : activeView === 'ops' && dirtyOps
+      ? 'unsaved PV Ops & Quality Desk changes'
+      : activeView === 'assessment' && examActive
+      ? 'an active timed exam'
+      : '';
+
+  useEffect(() => {
+    if (!currentLeaveReason) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [currentLeaveReason]);
+
+  useEffect(() => {
+    if (!pendingLeave) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingLeave(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingLeave]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -279,24 +322,60 @@ function AppContent() {
     );
   }
 
+  const runWithLeaveGuard = (next: () => void, isSameDestination = false) => {
+    if (!isSameDestination && currentLeaveReason) {
+      setPendingLeave({ reason: currentLeaveReason, onConfirm: next });
+      return;
+    }
+    next();
+  };
+
+  const handleNavigate = (view: AppView) => {
+    runWithLeaveGuard(() => {
+      if (view === 'library') setLibraryFocusWeek('all');
+      setActiveView(view);
+    }, view === activeView);
+  };
+
   const handleOpenCase = (caseId: string) => {
-    setSelectedCaseId(caseId);
-    setActiveView('icsr');
+    runWithLeaveGuard(() => {
+      setSelectedCaseId(caseId);
+      setActiveView('icsr');
+    }, activeView === 'icsr' && selectedCaseId === caseId);
   };
 
   const handleOpenWeek = (week: number | 'all') => {
-    setLibraryFocusWeek(week);
-    setActiveView('library');
+    runWithLeaveGuard(() => {
+      setLibraryFocusWeek(week);
+      setActiveView('library');
+    }, activeView === 'library' && libraryFocusWeek === week);
   };
 
   return (
     <AppShell
       activeView={activeView}
-      onNavigate={setActiveView}
+      onNavigate={handleNavigate}
       breadcrumb={
         activeView === 'icsr' ? `ICSR Workbench · ${selectedCaseId}` : BREADCRUMBS[activeView]
       }
     >
+      {loadError && (
+        <div className="no-print max-w-[1260px] mx-auto mb-4 p-4 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-[#FB7185] shrink-0 mt-0.5" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#08111A] bg-[#FB7185] rounded-lg hover:bg-[#FDA4AF] cursor-pointer whitespace-nowrap self-start sm:self-auto"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry Sync
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="max-w-[1260px] mx-auto space-y-4">
           <div className="h-24 bg-[#16191F] border border-[#2A303B] rounded-xl animate-pulse" />
@@ -317,7 +396,7 @@ function AppContent() {
         >
           {activeView === 'overview' ? (
             <OverviewDashboard
-              onNavigate={setActiveView}
+              onNavigate={handleNavigate}
               onOpenCase={handleOpenCase}
               onOpenWeek={handleOpenWeek}
             />
@@ -337,7 +416,8 @@ function AppContent() {
               <IcsrWorkbench
                 selectedCaseId={selectedCaseId}
                 onSelectCase={setSelectedCaseId}
-                onOpenLibrary={() => setActiveView('library')}
+                onOpenLibrary={() => handleNavigate('library')}
+                onDirtyChange={handleIcsrDirty}
               />
             )
           ) : activeView === 'literature' ? (
@@ -347,7 +427,11 @@ function AppContent() {
                 onOpenDemoCase={handleOpenCase}
               />
             ) : (
-              <LiteratureDesk onOpenCase={handleOpenCase} onNavigate={setActiveView} />
+              <LiteratureDesk
+                onOpenCase={handleOpenCase}
+                onNavigate={handleNavigate}
+                onDirtyChange={handleLitDirty}
+              />
             )
           ) : activeView === 'ops' ? (
             isLead ? (
@@ -356,7 +440,7 @@ function AppContent() {
                 onOpenDemoCase={handleOpenCase}
               />
             ) : (
-              <OpsQualityDesk onNavigate={setActiveView} />
+              <OpsQualityDesk onNavigate={handleNavigate} onDirtyChange={handleOpsDirty} />
             )
           ) : activeView === 'assessment' ? (
             isLead ? (
@@ -365,20 +449,66 @@ function AppContent() {
                 onOpenDemoCase={handleOpenCase}
               />
             ) : (
-              <AssessmentHub onOpenCase={handleOpenCase} />
+              <AssessmentHub onOpenCase={handleOpenCase} onExamActiveChange={handleExamActive} />
             )
           ) : activeView === 'guide' ? (
-            <PlatformGuide onNavigate={setActiveView} />
+            <PlatformGuide onNavigate={handleNavigate} />
           ) : isOrgAdmin ? (
             <OrgAdminPortal />
           ) : (
             <OverviewDashboard
-              onNavigate={setActiveView}
+              onNavigate={handleNavigate}
               onOpenCase={handleOpenCase}
               onOpenWeek={handleOpenWeek}
             />
           )}
         </Suspense>
+      )}
+
+      {pendingLeave && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingLeave(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="view-enter max-w-md w-full bg-[#16191F] border border-[#2A303B] rounded-2xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#FBBF24] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-base font-semibold text-[#F3F6FA]">Leave this page?</h3>
+                <p className="text-xs text-[#A3ADBC] mt-1 leading-relaxed">
+                  You have <strong className="text-[#F3F6FA]">{pendingLeave.reason}</strong>. Leaving now may lose unsaved progress or interrupt your active countdown timer.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingLeave(null)}
+                className="btn-tactile px-4 py-2 text-xs font-semibold text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-white/25 cursor-pointer"
+              >
+                Stay Here
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = pendingLeave.onConfirm;
+                  setPendingLeave(null);
+                  setDirtyIcsr(false);
+                  setDirtyLit(false);
+                  setDirtyOps(false);
+                  setExamActive(false);
+                  fn();
+                }}
+                className="btn-tactile px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#FBBF24] rounded-lg hover:bg-[#FCD34D] cursor-pointer"
+              >
+                Leave Page
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </AppShell>
   );

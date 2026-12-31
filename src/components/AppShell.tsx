@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   Bell,
@@ -69,6 +69,17 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
   const [profileError, setProfileError] = useState('');
   const [profileSuccess, setProfileSuccess] = useState('');
 
+  useEffect(() => {
+    if (!inboxOpen && !profileModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (inboxOpen) setInboxOpen(false);
+      if (profileModalOpen && !profileSaving) setProfileModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inboxOpen, profileModalOpen, profileSaving]);
+
   const openProfileModal = () => {
     setEditFullName(profile?.fullName || '');
     setEditMobile(profile?.mobileNumber || '');
@@ -100,7 +111,7 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
     try {
       await updateProfileFields({
         fullName: trimmedName,
-        ...(editMobile.trim() ? { mobileNumber: editMobile.trim() } : {}),
+        mobileNumber: editMobile.trim(),
         ...(isOrgAdmin
           ? {
               departmentTitle: editDeptTitle,
@@ -244,7 +255,7 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1">
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
               {visibleNav.map((item) => {
                 const Icon = item.icon;
                 const active =
@@ -322,7 +333,7 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
 
           <div className="flex items-center gap-3 shrink-0">
             {saveStatus && (
-              <span className="hidden sm:inline text-xs font-medium text-[#34D399] whitespace-nowrap">
+              <span className="inline-flex items-center text-[11px] sm:text-xs font-medium text-[#34D399] whitespace-nowrap max-w-[110px] sm:max-w-none truncate">
                 {saveStatus}
               </span>
             )}

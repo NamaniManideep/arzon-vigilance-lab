@@ -101,6 +101,24 @@ export function buildShuffledExam(
   });
 }
 
+export function computeRemainingSeconds(
+  startedAtMs: number,
+  durationSeconds: number = EXAM_DURATION_SECONDS,
+  nowMs: number = Date.now()
+): number {
+  const elapsed = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+  return Math.max(0, durationSeconds - elapsed);
+}
+
+export function computeElapsedSeconds(
+  startedAtMs: number,
+  durationSeconds: number = EXAM_DURATION_SECONDS,
+  nowMs: number = Date.now()
+): number {
+  const elapsed = Math.max(1, Math.floor((nowMs - startedAtMs) / 1000));
+  return Math.min(durationSeconds, elapsed);
+}
+
 export function formatTimer(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
   const mins = Math.floor(clamped / 60);

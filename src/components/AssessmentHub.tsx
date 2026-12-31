@@ -21,7 +21,13 @@ import { TimedQuizExam } from './TimedQuizExam';
 
 type HubTab = 'quiz' | 'signal' | 'exam' | 'transcript';
 
-export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => void }) {
+export function AssessmentHub({
+  onOpenCase,
+  onExamActiveChange,
+}: {
+  onOpenCase: (caseId: string) => void;
+  onExamActiveChange?: (active: boolean) => void;
+}) {
   const { profile } = useAuth();
   const {
     assessment,
@@ -39,19 +45,45 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
   const [vivaChecks, setVivaChecks] = useState<Record<string, boolean>>(assessment.vivaSelfChecks || {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [sigSavedNotice, setSigSavedNotice] = useState('');
+  const [vivaSavedNotice, setVivaSavedNotice] = useState('');
 
-  // Interactive Signal Detection 2x2 table
-  const [selectedSigIdx, setSelectedSigIdx] = useState(0);
-  const [cellA, setCellA] = useState(SIGNAL_SCENARIOS[0].a);
-  const [cellB, setCellB] = useState(SIGNAL_SCENARIOS[0].b);
-  const [cellC, setCellC] = useState(SIGNAL_SCENARIOS[0].c);
-  const [cellD, setCellD] = useState(SIGNAL_SCENARIOS[0].d);
+  // Interactive Signal Detection 2x2 table (persisted across reloads)
+  const initialSigIdx =
+    typeof assessment.signalScenarioIdx === 'number' &&
+    assessment.signalScenarioIdx >= 0 &&
+    assessment.signalScenarioIdx < SIGNAL_SCENARIOS.length
+      ? assessment.signalScenarioIdx
+      : 0;
+  const [selectedSigIdx, setSelectedSigIdx] = useState(initialSigIdx);
+  const [cellA, setCellA] = useState(assessment.signalCells?.a ?? SIGNAL_SCENARIOS[initialSigIdx].a);
+  const [cellB, setCellB] = useState(assessment.signalCells?.b ?? SIGNAL_SCENARIOS[initialSigIdx].b);
+  const [cellC, setCellC] = useState(assessment.signalCells?.c ?? SIGNAL_SCENARIOS[initialSigIdx].c);
+  const [cellD, setCellD] = useState(assessment.signalCells?.d ?? SIGNAL_SCENARIOS[initialSigIdx].d);
   const [sigNotes, setSigNotes] = useState(assessment.signalNotes || '');
 
   useEffect(() => {
     setVivaChecks(assessment.vivaSelfChecks || {});
     setSigNotes(assessment.signalNotes || '');
-  }, [assessment.vivaSelfChecks, assessment.signalNotes]);
+    if (
+      typeof assessment.signalScenarioIdx === 'number' &&
+      assessment.signalScenarioIdx >= 0 &&
+      assessment.signalScenarioIdx < SIGNAL_SCENARIOS.length
+    ) {
+      setSelectedSigIdx(assessment.signalScenarioIdx);
+    }
+    if (assessment.signalCells) {
+      setCellA(assessment.signalCells.a);
+      setCellB(assessment.signalCells.b);
+      setCellC(assessment.signalCells.c);
+      setCellD(assessment.signalCells.d);
+    }
+  }, [
+    assessment.vivaSelfChecks,
+    assessment.signalNotes,
+    assessment.signalScenarioIdx,
+    assessment.signalCells,
+  ]);
 
   const sigStats = useMemo(
     () => calculateDisproportionality(cellA, cellB, cellC, cellD),
@@ -63,12 +95,16 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
   const handleSaveSignal = async () => {
     setSaving(true);
     setSaveError('');
+    setSigSavedNotice('');
     try {
       await saveAssessment({
         ...assessment,
         signalLabCompleted: true,
         signalNotes: sigNotes,
+        signalScenarioIdx: selectedSigIdx,
+        signalCells: { a: cellA, b: cellB, c: cellC, d: cellD },
       });
+      setSigSavedNotice('Signal Lab summary saved.');
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : 'Could not save Signal Lab summary. Please try again.'
@@ -81,11 +117,13 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
   const handleSaveViva = async () => {
     setSaving(true);
     setSaveError('');
+    setVivaSavedNotice('');
     try {
       await saveAssessment({
         ...assessment,
         vivaSelfChecks: vivaChecks,
       });
+      setVivaSavedNotice('Viva checklist saved.');
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : 'Could not save viva checklist. Please try again.'
@@ -141,7 +179,7 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
 
       {/* Tab 1: Closed Timed & Shuffled 360-Question Exam (kept mounted to preserve active timer/answers) */}
       <div className={tab === 'quiz' ? '' : 'hidden'}>
-        <TimedQuizExam />
+        <TimedQuizExam onActiveChange={onExamActiveChange} />
       </div>
 
       {/* Tab 2: Week 11 Safety Trend / Signal Detection Lab */}
@@ -249,15 +287,20 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
                   placeholder="Explain whether this statistical finding warrants clinical case-series review or inclusion in an RMP/PBRER..."
                   className="w-full px-3 py-2 text-xs border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
                 />
-                <button
-                  type="button"
-                  onClick={handleSaveSignal}
-                  disabled={saving}
-                  className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  Save Signal Lab Summary
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSaveSignal}
+                    disabled={saving}
+                    className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {saving ? 'Saving...' : 'Save Signal Lab Summary'}
+                  </button>
+                  {sigSavedNotice && (
+                    <span className="text-xs font-medium text-[#34D399]">{sigSavedNotice}</span>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -326,15 +369,20 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
                 <h2 className="text-base font-semibold text-[#F3F6FA]">Technical Viva Readiness Checklist</h2>
                 <p className="text-xs text-[#A3ADBC]">Self-assess the 8 core interview topics before your mentor viva session</p>
               </div>
-              <button
-                type="button"
-                onClick={handleSaveViva}
-                disabled={saving}
-                className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                Save Checklist
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                {vivaSavedNotice && (
+                  <span className="text-xs font-medium text-[#34D399]">{vivaSavedNotice}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveViva}
+                  disabled={saving}
+                  className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {saving ? 'Saving...' : 'Save Checklist'}
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {VIVA_PREP_CHECKLIST.map((item) => (
@@ -366,14 +414,22 @@ export function AssessmentHub({ onOpenCase }: { onOpenCase: (caseId: string) => 
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="no-print btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#F3F6FA] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer shrink-0"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Print / Save PDF
-              </button>
+              <div className="flex flex-col items-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="no-print btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#F3F6FA] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer shrink-0"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Print / Save PDF
+                </button>
+                <div className="text-right">
+                  <p className="text-[11px] text-[#7A8597]">Total Weighted Score</p>
+                  <p className="font-mono text-xl font-semibold text-[#34D399] tabular-nums">
+                    {progress.total} <span className="text-xs font-normal text-[#7A8597]">/ 100</span>
+                  </p>
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">

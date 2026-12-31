@@ -359,8 +359,11 @@ export async function assignSuperAdminSeat(
     if (nextUids.length > MAX_SUPER_ADMINS) {
       throw new Error(`Maximum ${MAX_SUPER_ADMINS} Super Admins allowed. Remove Seat #2 first.`);
     }
-    await setDoc(cfgRef, { uids: nextUids, updatedAt: serverTimestamp() });
-    await setDoc(doc(db, 'superAdmins', target.uid), {
+    const adminRef = doc(db, 'admins', target.uid);
+    const adminSnap = await getDoc(adminRef);
+    const batch = writeBatch(db);
+    batch.set(cfgRef, { uids: nextUids, updatedAt: serverTimestamp() });
+    batch.set(doc(db, 'superAdmins', target.uid), {
       uid: target.uid,
       email: target.email.slice(0, 160),
       fullName: target.fullName.slice(0, 120),
@@ -368,15 +371,24 @@ export async function assignSuperAdminSeat(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    await setDoc(doc(db, 'admins', target.uid), {
-      uid: target.uid,
-      email: target.email.slice(0, 160),
-      fullName: target.fullName.slice(0, 120),
-      assignedBy: actor.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await updateDoc(doc(db, 'users', target.uid), {
+    if (adminSnap.exists()) {
+      batch.update(adminRef, {
+        email: target.email.slice(0, 160),
+        fullName: target.fullName.slice(0, 120),
+        assignedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(adminRef, {
+        uid: target.uid,
+        email: target.email.slice(0, 160),
+        fullName: target.fullName.slice(0, 120),
+        assignedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(db, 'users', target.uid), {
       role: 'admin',
       requestedRole: 'admin',
       isSuperAdmin: true,
@@ -384,6 +396,7 @@ export async function assignSuperAdminSeat(
       approvedBy: actor.uid,
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
     await logAuditEvent(actor, 'ASSIGN_SUPER_ADMIN', `Assigned Super Admin Seat #2 to ${target.email}.`, {
       uid: target.uid,
       name: target.fullName,
@@ -391,12 +404,18 @@ export async function assignSuperAdminSeat(
   } else {
     const nextUids = currentUids.filter((id) => id !== target.uid);
     if (nextUids.length === 0) nextUids.push(actor.uid);
-    await deleteDoc(doc(db, 'superAdmins', target.uid));
-    await setDoc(cfgRef, { uids: nextUids, updatedAt: serverTimestamp() });
-    await updateDoc(doc(db, 'users', target.uid), {
+    const saRef = doc(db, 'superAdmins', target.uid);
+    const saSnap = await getDoc(saRef);
+    const batch = writeBatch(db);
+    if (saSnap.exists()) {
+      batch.delete(saRef);
+    }
+    batch.set(cfgRef, { uids: nextUids, updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'users', target.uid), {
       isSuperAdmin: false,
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
     await logAuditEvent(actor, 'REMOVE_SUPER_ADMIN', `Removed Super Admin status from ${target.email}.`, {
       uid: target.uid,
       name: target.fullName,
@@ -412,22 +431,34 @@ export async function revokeAdminAccess(
   if (target.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
     throw new Error('Primary Super Admin cannot be revoked.');
   }
-  await deleteDoc(doc(db, 'superAdmins', target.uid)).catch(() => {});
+  const saRef = doc(db, 'superAdmins', target.uid);
   const cfgRef = doc(db, 'orgConfig', 'superAdmins');
-  const cfgSnap = await getDoc(cfgRef).catch(() => null);
+  const adminRef = doc(db, 'admins', target.uid);
+  const [saSnap, cfgSnap, adminSnap] = await Promise.all([
+    getDoc(saRef).catch(() => null),
+    getDoc(cfgRef).catch(() => null),
+    getDoc(adminRef).catch(() => null),
+  ]);
+  const batch = writeBatch(db);
+  if (saSnap?.exists()) {
+    batch.delete(saRef);
+  }
   if (cfgSnap?.exists() && Array.isArray(cfgSnap.data().uids)) {
     const nextUids = cfgSnap.data().uids.map(String).filter((id: string) => id !== target.uid);
     if (nextUids.length === 0) nextUids.push(actor.uid);
-    await setDoc(cfgRef, { uids: nextUids, updatedAt: serverTimestamp() });
+    batch.set(cfgRef, { uids: nextUids, updatedAt: serverTimestamp() });
   }
-  await deleteDoc(doc(db, 'admins', target.uid));
-  await updateDoc(doc(db, 'users', target.uid), {
+  if (adminSnap?.exists()) {
+    batch.delete(adminRef);
+  }
+  batch.update(doc(db, 'users', target.uid), {
     role: 'student',
     requestedRole: 'student',
     isSuperAdmin: false,
     approvalStatus: 'approved',
     updatedAt: serverTimestamp(),
   });
+  await batch.commit();
   await logAuditEvent(actor, 'REVOKE_ADMIN', `Moved ${target.email} from Admin to Student category.`, {
     uid: target.uid,
     name: target.fullName,
@@ -446,21 +477,34 @@ export async function switchAccountCategory(
     throw new Error('Primary Super Admin account category cannot be changed.');
   }
   if (nextRole === 'admin') {
-    await setDoc(doc(db, 'admins', target.uid), {
-      uid: target.uid,
-      email: target.email.slice(0, 160),
-      fullName: target.fullName.slice(0, 120),
-      assignedBy: actor.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await updateDoc(doc(db, 'users', target.uid), {
+    const adminRef = doc(db, 'admins', target.uid);
+    const adminSnap = await getDoc(adminRef);
+    const batch = writeBatch(db);
+    if (adminSnap.exists()) {
+      batch.update(adminRef, {
+        email: target.email.slice(0, 160),
+        fullName: target.fullName.slice(0, 120),
+        assignedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(adminRef, {
+        uid: target.uid,
+        email: target.email.slice(0, 160),
+        fullName: target.fullName.slice(0, 120),
+        assignedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(db, 'users', target.uid), {
       role: 'admin',
       requestedRole: 'admin',
       approvalStatus: 'approved',
       approvedBy: actor.uid,
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
     await logAuditEvent(
       actor,
       'SWITCH_CATEGORY_ADMIN',
@@ -576,6 +620,46 @@ export async function updateStudentRecommendation(
   );
 }
 
+export async function saveTrainerEvaluationBatch(params: {
+  actor: StaffActor;
+  studentUid: string;
+  studentName: string;
+  vivaScore: number;
+  notes: string;
+  completionStatus: 'in_progress' | 'reassessment_needed' | 'completed';
+  recommendationTag: RecommendationTag;
+  leadershipNote: string;
+  cohort?: string;
+}): Promise<void> {
+  const clampedViva = Math.max(0, Math.min(15, Number(params.vivaScore) || 0));
+  const cleanCohort = typeof params.cohort === 'string' ? params.cohort.trim().slice(0, 60) : '';
+  const userPatch: Record<string, unknown> = {
+    recommendationTag: params.recommendationTag,
+    leadershipNote: params.leadershipNote.trim().slice(0, 1000),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanCohort) {
+    userPatch.cohort = cleanCohort;
+  }
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'trainerReviews', params.studentUid), {
+    studentUid: params.studentUid,
+    trainerUid: params.actor.uid,
+    vivaScore: clampedViva,
+    notes: params.notes.slice(0, 4000),
+    completionStatus: params.completionStatus,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', params.studentUid), userPatch);
+  await batch.commit();
+  await logAuditEvent(
+    params.actor,
+    'SET_RECOMMENDATION',
+    `Saved viva (${clampedViva}/15, ${params.completionStatus}) and tag ${RECOMMENDATION_LABELS[params.recommendationTag]}${cleanCohort ? `, cohort "${cleanCohort}"` : ''}.`,
+    { uid: params.studentUid, name: params.studentName }
+  );
+}
+
 export async function resetStudentFinalExam(
   actor: StaffActor,
   studentUid: string,
@@ -618,7 +702,7 @@ export async function resetStudentQuizAttempt(
     };
     await updateDoc(ref, {
       quizScore: 0,
-      payloadJson: safeSerializeJson(nextPayload, 39500),
+      payloadJson: safeSerializeJson(nextPayload, 59500),
       updatedAt: serverTimestamp(),
     });
   }

@@ -469,6 +469,8 @@ export interface AssessmentWorkspaceState {
   quizTotalQuestions?: number;
   signalLabCompleted: boolean;
   signalNotes: string;
+  signalScenarioIdx?: number;
+  signalCells?: { a: number; b: number; c: number; d: number };
   vivaSelfChecks: Record<string, boolean>;
 }
 

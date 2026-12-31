@@ -7,8 +7,10 @@ import {
   Plus,
   Save,
   Search,
+  Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { SYNTHETIC_CASES } from '../data/cases';
 import { PROJECT_DELIVERABLES } from '../data/curriculum';
 import { LITERATURE_ABSTRACTS } from '../data/literatureAndQuiz';
 import { downloadTextFile } from '../lib/pvEngine';
@@ -17,9 +19,11 @@ import type { AppView, LitScreeningEntry, LiteratureWorkspaceState } from '../ty
 export function LiteratureDesk({
   onOpenCase,
   onNavigate,
+  onDirtyChange,
 }: {
   onOpenCase: (caseId: string) => void;
   onNavigate?: (v: AppView) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const {
     caseWorks,
@@ -30,16 +34,23 @@ export function LiteratureDesk({
     project2LockReason,
   } = useWorkspace();
   const [draft, setDraft] = useState<LiteratureWorkspaceState>(literature);
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
-    setDraft(literature);
-  }, [literature]);
+    if (!dirty) setDraft(literature);
+  }, [literature, dirty]);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'unscreened' | 'include' | 'exclude' | 'escalate'>('all');
   const [selectedId, setSelectedId] = useState(LITERATURE_ABSTRACTS[0].id);
   const [newQuery, setNewQuery] = useState('');
   const [newDb, setNewDb] = useState('PubMed (Simulated)');
+  const [queryError, setQueryError] = useState('');
   const [showAnswers, setShowAnswers] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const [promoteNotice, setPromoteNotice] = useState('');
   const [saveError, setSaveError] = useState('');
 
@@ -60,13 +71,26 @@ export function LiteratureDesk({
     };
 
   const updateEntry = (id: string, patch: Partial<LitScreeningEntry>) => {
-    setDraft((prev) => ({
-      ...prev,
-      screenings: {
-        ...prev.screenings,
-        [id]: { ...getEntry(id), ...patch },
-      },
-    }));
+    setDirty(true);
+    setSavedNotice('');
+    setDraft((prev) => {
+      const current = prev.screenings[id] || {
+        abstractId: id,
+        decision: 'unscreened' as const,
+        rationale: '',
+        duplicateCheckDone: false,
+        duplicateMatchId: '',
+        extractionSummary: '',
+        escalationNote: '',
+      };
+      return {
+        ...prev,
+        screenings: {
+          ...prev.screenings,
+          [id]: { ...current, ...patch },
+        },
+      };
+    });
   };
 
   const filtered = useMemo(() => {
@@ -83,6 +107,12 @@ export function LiteratureDesk({
       );
     });
   }, [searchTerm, filterStatus, draft.screenings]);
+
+  useEffect(() => {
+    if (filtered.length > 0 && !filtered.some((a) => a.id === selectedId)) {
+      setSelectedId(filtered[0].id);
+    }
+  }, [filtered, selectedId]);
 
   const stats = useMemo(() => {
     let screened = 0;
@@ -105,8 +135,12 @@ export function LiteratureDesk({
   const handleSave = async () => {
     setSaving(true);
     setSaveError('');
+    setSavedNotice('');
     try {
       await saveLiterature(draft);
+      setDirty(false);
+      setSavedNotice('All literature changes saved.');
+      window.setTimeout(() => setSavedNotice(''), 3000);
     } catch (err) {
       setSaveError(
         err instanceof Error
@@ -181,12 +215,33 @@ export function LiteratureDesk({
   };
 
   const handleAddLog = () => {
-    if (!newQuery.trim()) return;
     const raw = newQuery.trim();
+    if (!raw) {
+      setQueryError('Enter a boolean search string before logging.');
+      return;
+    }
+    const quoteCount = (raw.match(/"/g) || []).length;
+    if (quoteCount % 2 !== 0) {
+      setQueryError('Unbalanced quotation marks in your search string. Close every quote before logging.');
+      return;
+    }
+    let depth = 0;
+    for (const ch of raw) {
+      if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      if (depth < 0) break;
+    }
+    if (depth !== 0) {
+      setQueryError('Unbalanced parentheses in your search string. Match every "(" with a ")".');
+      return;
+    }
+    setQueryError('');
     const hitCount = LITERATURE_ABSTRACTS.filter((a) => {
       const hay = `${a.title} ${a.abstract} ${a.keywords.join(' ')} ${a.authors}`.toLowerCase();
       return evaluateBooleanQuery(raw, hay);
     }).length;
+    setDirty(true);
+    setSavedNotice('');
     setDraft((prev) => ({
       ...prev,
       searchLogs: [
@@ -351,7 +406,10 @@ export function LiteratureDesk({
           </select>
           <input
             value={newQuery}
-            onChange={(e) => setNewQuery(e.target.value)}
+            onChange={(e) => {
+              setNewQuery(e.target.value);
+              if (queryError) setQueryError('');
+            }}
             placeholder='Log boolean search string, e.g., ("semaglutide" OR "linezolid") AND "case report"'
             className={`${inputCls} font-mono flex-1`}
           />
@@ -364,6 +422,11 @@ export function LiteratureDesk({
             Log Search
           </button>
         </div>
+        {queryError && (
+          <p className="text-xs text-[#FECDD3] bg-[#FB7185]/10 border border-[#FB7185]/30 rounded-lg px-3 py-2">
+            {queryError}
+          </p>
+        )}
         <div className="divide-y divide-white/[0.06] border border-[#2A303B] bg-[#0F1114] rounded-lg">
           {draft.searchLogs.map((log) => (
             <div key={log.id} className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -373,7 +436,26 @@ export function LiteratureDesk({
                 <span className="font-medium text-[#F3F6FA]">{log.database}</span>
                 <p className="font-mono text-[11px] text-[#A3ADBC] truncate mt-0.5">{log.booleanQuery}</p>
               </div>
-              <span className="font-mono text-[11px] text-[#7A8597] tabular-nums whitespace-nowrap">{log.hitsCount} hits</span>
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="font-mono text-[11px] text-[#7A8597] tabular-nums whitespace-nowrap">{log.hitsCount} hits</span>
+                {draft.searchLogs.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label="Delete search log entry"
+                    onClick={() => {
+                      setDirty(true);
+                      setSavedNotice('');
+                      setDraft((prev) => ({
+                        ...prev,
+                        searchLogs: prev.searchLogs.filter((item) => item.id !== log.id),
+                      }));
+                    }}
+                    className="p-1 text-[#7A8597] hover:text-[#FB7185] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -549,11 +631,17 @@ export function LiteratureDesk({
                 Duplicate check done
               </label>
               <input
+                list="lit-stage1-case-ids"
                 value={activeEntry.duplicateMatchId}
                 onChange={(e) => updateEntry(selectedAbs.id, { duplicateMatchId: e.target.value })}
                 placeholder="Potential dup ID (e.g. PV-CASE-101)"
                 className={`${inputCls} font-mono`}
               />
+              <datalist id="lit-stage1-case-ids">
+                {SYNTHETIC_CASES.map((c) => (
+                  <option key={c.id} value={c.id}>{c.title}</option>
+                ))}
+              </datalist>
             </div>
 
             <div>
@@ -599,19 +687,24 @@ export function LiteratureDesk({
                     setSaveError('');
                     setPromoteNotice('');
                     try {
-                      await promoteLitToCase(
+                      const nextSaved = await promoteLitToCase(
                         selectedAbs.id,
                         selectedAbs.title,
                         selectedAbs.abstract,
                         selectedAbs.extractedDrug,
                         selectedAbs.extractedEvent,
-                        linkedCaseId
+                        linkedCaseId,
+                        draft
                       );
+                      if (nextSaved) {
+                        setDraft(nextSaved);
+                        setDirty(false);
+                      }
                       if (linkedCaseId) {
                         onOpenCase(linkedCaseId);
                       } else {
                         setPromoteNotice(
-                          `Saved ${selectedAbs.id} (${selectedAbs.extractedDrug || 'candidate safety report'}) to your literature register without modifying any unrelated case.`
+                          `Saved ${selectedAbs.id} (${selectedAbs.extractedDrug || 'candidate safety report'}) and all current edits to your literature register.`
                         );
                       }
                     } catch (err) {
@@ -638,6 +731,11 @@ export function LiteratureDesk({
             )}
 
             {/* Explicit Save & Submit Row inside the Article Workspace */}
+            {(savedNotice || dirty) && (
+              <p className={`text-xs ${savedNotice ? 'text-[#34D399]' : 'text-[#FBBF24]'}`}>
+                {savedNotice || 'Unsaved changes — click Save & Submit below to keep your updates.'}
+              </p>
+            )}
             <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
@@ -683,7 +781,11 @@ export function LiteratureDesk({
         <textarea
           rows={3}
           value={draft.findingsSummary}
-          onChange={(e) => setDraft((prev) => ({ ...prev, findingsSummary: e.target.value }))}
+          onChange={(e) => {
+            setDirty(true);
+            setSavedNotice('');
+            setDraft((prev) => ({ ...prev, findingsSummary: e.target.value }));
+          }}
           placeholder="Summarize total records screened, valid ICSRs identified, duplicate/escalation items, and handover recommendation..."
           className={inputCls}
         />

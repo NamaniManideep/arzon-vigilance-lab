@@ -77,10 +77,12 @@ export function IcsrWorkbench({
   selectedCaseId,
   onSelectCase,
   onOpenLibrary,
+  onDirtyChange,
 }: {
   selectedCaseId: string;
   onSelectCase: (id: string) => void;
   onOpenLibrary?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { isLead, isTrainer } = useAuth();
   const {
@@ -118,8 +120,34 @@ export function IcsrWorkbench({
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [savedNotice, setSavedNotice] = useState('');
   const [showXml, setShowXml] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    if (!pendingConfirm) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingConfirm(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingConfirm]);
 
   useEffect(() => {
     const saved = caseWorks[activeCase.id];
@@ -127,7 +155,9 @@ export function IcsrWorkbench({
     setGrade(saved?.grade);
     setDirty(false);
     setSaveError('');
+    setSavedNotice('');
     setShowXml(false);
+    setPendingConfirm(null);
     setWorkTab('validity');
   }, [activeCase.id]);
 
@@ -157,11 +187,35 @@ export function IcsrWorkbench({
   };
 
   const naranjo = useMemo(() => computeNaranjoScore(payload.naranjoAnswers), [payload.naranjoAnswers]);
+  const naranjoAnsweredCount = useMemo(
+    () => NARANJO_QUESTIONS.filter((q) => Boolean(payload.naranjoAnswers[q.id])).length,
+    [payload.naranjoAnswers]
+  );
+
+  const tabCompleteMap: Record<WorkTab, boolean> = useMemo(
+    () => ({
+      validity: payload.isValidIcsr === 'no' || (payload.isValidIcsr === 'yes' && Boolean(payload.dayZero)),
+      duplicate: Boolean(payload.duplicateReviewed && payload.isDuplicate),
+      entry: Boolean(
+        payload.patientAge.trim() &&
+          payload.patientSex &&
+          payload.suspectActiveIngredient.trim() &&
+          payload.eventOnsetDate
+      ),
+      coding: Boolean(payload.meddraPt.trim() && payload.meddraPtCode.trim() && payload.suspectAtcCode.trim()),
+      assessment: Boolean(payload.isSerious && payload.expectedness && payload.whoUmc && naranjoAnsweredCount >= 6),
+      narrative: payload.narrative.trim().length >= 120,
+      followup: Boolean(payload.followUpNeeded),
+      qc: Boolean(grade) || payload.qcChecklist.every((q) => q.checked),
+    }),
+    [payload, naranjoAnsweredCount, grade]
+  );
 
   const handleSave = async (submitForGrade = false) => {
     if (!activeUnlocked || isFinalExamLocked) return;
     setSaving(true);
     setSaveError('');
+    setSavedNotice('');
     try {
       const rec = await saveCaseWork(
         activeCase.id,
@@ -170,6 +224,11 @@ export function IcsrWorkbench({
       );
       setGrade(rec.grade);
       setDirty(false);
+      setSavedNotice(
+        submitForGrade
+          ? `Graded: ${rec.accuracyScore}% (${rec.criticalErrorCount} critical error${rec.criticalErrorCount === 1 ? '' : 's'}).`
+          : 'Draft saved.'
+      );
       if (submitForGrade) setWorkTab('qc');
     } catch (err) {
       setSaveError(
@@ -182,13 +241,27 @@ export function IcsrWorkbench({
     }
   };
 
-  const handleReset = () => {
+  const applyReset = () => {
     setPayload(createBlankIcsrPayload(activeCase));
     setGrade(undefined);
+    setSavedNotice('');
     setDirty(true);
   };
 
-  const handleInsertOutline = () => {
+  const handleReset = () => {
+    if (dirty || Boolean(caseWorks[activeCase.id])) {
+      setPendingConfirm({
+        title: 'Reset all fields for this case?',
+        message: 'This clears your current unsaved entries in the form. Previously saved cloud grades stay intact until you save or submit again.',
+        confirmLabel: 'Reset Form',
+        onConfirm: applyReset,
+      });
+      return;
+    }
+    applyReset();
+  };
+
+  const insertOutlineText = () => {
     const chronoLines = payload.chronology
       .filter((e) => e.date || e.event)
       .map((e) => `${e.date || '[date]'}: ${e.event || '[clinical event]'}`)
@@ -197,7 +270,51 @@ export function IcsrWorkbench({
     update('narrative', draft);
   };
 
-  const xmlOutput = useMemo(() => generateE2bR3TrainingXml(activeCase, payload), [activeCase, payload]);
+  const handleInsertOutline = () => {
+    if (payload.narrative.trim().length > 0) {
+      setPendingConfirm({
+        title: 'Replace existing narrative?',
+        message: 'Inserting the generated outline will overwrite the narrative text currently written in Tab 6.',
+        confirmLabel: 'Replace Narrative',
+        onConfirm: insertOutlineText,
+      });
+      return;
+    }
+    insertOutlineText();
+  };
+
+  const requestSelectCase = (targetId: string) => {
+    if (targetId === activeCase.id) return;
+    if (dirty) {
+      setPendingConfirm({
+        title: 'Discard unsaved changes?',
+        message: `You have unsaved edits in ${activeCase.id}. Switching to ${targetId} will discard them unless you save a draft first.`,
+        confirmLabel: 'Switch Case',
+        onConfirm: () => onSelectCase(targetId),
+      });
+      return;
+    }
+    onSelectCase(targetId);
+  };
+
+  const requestOpenLibrary = () => {
+    if (!onOpenLibrary) return;
+    if (dirty) {
+      setPendingConfirm({
+        title: 'Leave with unsaved changes?',
+        message: `You have unsaved edits in ${activeCase.id}. Returning to the 12-week list will discard them unless you save a draft first.`,
+        confirmLabel: 'Leave Case',
+        onConfirm: onOpenLibrary,
+      });
+      return;
+    }
+    onOpenLibrary();
+  };
+
+  const xmlOutput = useMemo(
+    () => generateE2bR3TrainingXml(activeCase, { ...payload, naranjoTotal: naranjo.total }),
+    [activeCase, payload, naranjo.total]
+  );
 
   const activeTabIdx = WORK_TABS.findIndex((t) => t.id === workTab);
   const stepProgressPct = Math.round(((activeTabIdx + 1) / WORK_TABS.length) * 100);
@@ -214,7 +331,7 @@ export function IcsrWorkbench({
           {onOpenLibrary && (
             <button
               type="button"
-              onClick={onOpenLibrary}
+              onClick={requestOpenLibrary}
               className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-[#38BDF8]" />
@@ -226,7 +343,7 @@ export function IcsrWorkbench({
           </label>
           <select
             value={activeCase.id}
-            onChange={(e) => onSelectCase(e.target.value)}
+            onChange={(e) => requestSelectCase(e.target.value)}
             className="w-full sm:max-w-lg px-3 py-2 text-xs font-medium border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] focus:outline-none focus:border-[#38BDF8]"
           >
             {Array.from({ length: 12 }, (_, idx) => idx + 1).map((wk) => {
@@ -289,7 +406,7 @@ export function IcsrWorkbench({
           {nextCaseId !== activeCase.id && (
             <button
               type="button"
-              onClick={() => onSelectCase(nextCaseId)}
+              onClick={() => requestSelectCase(nextCaseId)}
               title={`Open next unlocked case (${nextCaseId})`}
               className="btn-tactile inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#34D399] bg-[#10B981]/12 border border-[#34D399]/35 rounded-lg hover:bg-[#10B981]/20 cursor-pointer whitespace-nowrap"
             >
@@ -474,18 +591,27 @@ export function IcsrWorkbench({
               <div className="flex items-center px-2.5 py-2 gap-1 min-w-max">
                 {WORK_TABS.map((tab) => {
                   const active = workTab === tab.id;
+                  const done = tabCompleteMap[tab.id];
                   return (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => setWorkTab(tab.id)}
-                      className={`btn-tactile px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      className={`btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                         active
                           ? 'bg-[#38BDF8] text-[#08111A] font-semibold'
                           : 'text-[#A3ADBC] hover:bg-white/[0.05] hover:text-[#F3F6FA]'
                       }`}
                     >
-                      {tab.label}
+                      <span>{tab.label}</span>
+                      {done && (
+                        <span
+                          aria-label="completed"
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            active ? 'bg-[#08111A]' : 'bg-[#34D399]'
+                          }`}
+                        />
+                      )}
                     </button>
                   );
                 })}
@@ -502,7 +628,7 @@ export function IcsrWorkbench({
           <div key={workTab} className="view-enter p-5 lg:p-6 space-y-5">
             {/* Step 1: Validity & Day Zero */}
             {workTab === 'validity' && (
-              <div className="space-y-5">
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-5 min-w-0 disabled:opacity-75">
                 <div>
                   <h3 className="text-base font-semibold text-[#F3F6FA]">Case Validity &amp; Day Zero</h3>
                   <p className="text-xs text-[#A3ADBC] mt-1">
@@ -572,12 +698,12 @@ export function IcsrWorkbench({
                     className={inputCls}
                   />
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {/* Step 2: Duplicate Check */}
             {workTab === 'duplicate' && (
-              <div className="space-y-5">
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-5 min-w-0 disabled:opacity-75">
                 <div>
                   <h3 className="text-base font-semibold text-[#F3F6FA]">Duplicate Search &amp; Review</h3>
                   <p className="text-xs text-[#A3ADBC] mt-1">
@@ -662,12 +788,12 @@ export function IcsrWorkbench({
                     className={inputCls}
                   />
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {/* Step 3: E2B(R3) Structured Data Entry */}
             {workTab === 'entry' && (
-              <div className="space-y-5">
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-5 min-w-0 disabled:opacity-75">
                 <div>
                   <h3 className="text-base font-semibold text-[#F3F6FA]">ICH E2B(R3)-Aligned Structured Data Entry</h3>
                   <p className="text-xs text-[#A3ADBC] mt-1">
@@ -795,11 +921,12 @@ export function IcsrWorkbench({
                     <textarea rows={2} value={payload.labTestsSummary} onChange={(e) => update('labTestsSummary', e.target.value)} placeholder="Include exact values, units, and dates..." className={inputCls} />
                   </div>
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {/* Step 4: Interactive MedDRA & WHODrug Terminology Lookup & Validation */}
             {workTab === 'coding' && (
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="min-w-0 disabled:opacity-75">
               <TerminologyLookupWidget
                 payload={payload}
                 onApplyMeddra={(m) => {
@@ -846,11 +973,12 @@ export function IcsrWorkbench({
                   setDirty(true);
                 }}
               />
+              </fieldset>
             )}
 
             {/* Step 5: Assessment & Causality */}
             {workTab === 'assessment' && (
-              <div className="space-y-5">
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-5 min-w-0 disabled:opacity-75">
                 <div>
                   <h3 className="text-base font-semibold text-[#F3F6FA]">Seriousness, Expectedness &amp; Causality</h3>
                   <p className="text-xs text-[#A3ADBC] mt-1">
@@ -952,7 +1080,12 @@ export function IcsrWorkbench({
                   <div className="flex items-center justify-between gap-4 mb-3">
                     <div>
                       <h4 className="text-sm font-semibold text-[#F3F6FA]">Naranjo Algorithm Calculator</h4>
-                      <p className="text-[11px] text-[#7A8597]">Scoring: ≥9 Definite · 5–8 Probable · 1–4 Possible · ≤0 Doubtful</p>
+                      <p className="text-[11px] text-[#7A8597]">
+                        Scoring: ≥9 Definite · 5–8 Probable · 1–4 Possible · ≤0 Doubtful ·{' '}
+                        <span className={naranjoAnsweredCount >= 6 ? 'text-[#34D399]' : 'text-[#FBBF24]'}>
+                          {naranjoAnsweredCount}/10 answered (min 6 needed for grading)
+                        </span>
+                      </p>
                     </div>
                     <div className="text-right font-mono tabular-nums">
                       <p className="text-lg font-semibold text-[#38BDF8]">{naranjo.total}</p>
@@ -991,12 +1124,12 @@ export function IcsrWorkbench({
                     ))}
                   </div>
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {/* Step 6: Chronology & Narrative */}
             {workTab === 'narrative' && (
-              <div className="space-y-5">
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-5 min-w-0 disabled:opacity-75">
                 <div>
                   <h3 className="text-base font-semibold text-[#F3F6FA]">Clinical Chronology &amp; Safety Narrative</h3>
                   <p className="text-xs text-[#A3ADBC] mt-1">
@@ -1086,12 +1219,12 @@ export function IcsrWorkbench({
                     <span>Target ≥ 120 chars with objective clinical facts</span>
                   </div>
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {/* Step 7: Follow-Up Queries */}
             {workTab === 'followup' && (
-              <div className="space-y-4">
+              <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-4 min-w-0 disabled:opacity-75">
                 <div>
                   <h3 className="text-base font-semibold text-[#F3F6FA]">Follow-Up Information &amp; Queries</h3>
                   <p className="text-xs text-[#A3ADBC] mt-1">
@@ -1118,7 +1251,7 @@ export function IcsrWorkbench({
                     className={inputCls}
                   />
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {/* Step 8: Self-QC, Automated Grade Report & E2B(R3) XML */}
@@ -1131,7 +1264,7 @@ export function IcsrWorkbench({
                   </p>
                 </div>
 
-                <div className="space-y-2">
+                <fieldset disabled={!activeUnlocked || isFinalExamLocked} className="space-y-2 min-w-0 disabled:opacity-75">
                   {payload.qcChecklist.map((item, idx) => (
                     <div key={item.id} className="p-3 border border-[#2A303B] bg-[#0F1114] rounded-lg space-y-2">
                       <label className="flex items-start gap-2.5 text-xs text-[#CBD5E1] cursor-pointer">
@@ -1160,7 +1293,7 @@ export function IcsrWorkbench({
                       />
                     </div>
                   ))}
-                </div>
+                </fieldset>
 
                 <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-white/[0.08]">
                   <button
@@ -1196,7 +1329,16 @@ export function IcsrWorkbench({
                     <Printer className="w-3.5 h-3.5" />
                     Print Summary
                   </button>
+                  {savedNotice && !dirty && (
+                    <span className="text-xs font-medium text-[#34D399] ml-1">{savedNotice}</span>
+                  )}
                 </div>
+
+                {saveError && (
+                  <div className="no-print p-3 rounded-lg bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3]">
+                    {saveError}
+                  </div>
+                )}
 
                 {showXml && (
                   <pre className="p-4 bg-[#0B0D10] border border-[#2A303B] text-[#BAE6FD] rounded-xl text-[11px] font-mono overflow-x-auto max-h-80 leading-relaxed">
@@ -1351,14 +1493,24 @@ export function IcsrWorkbench({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               ) : grade ? (
-                <button
-                  type="button"
-                  onClick={() => onSelectCase(nextCaseId)}
-                  className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
-                >
-                  Open Next Unlocked Case ({nextCaseId})
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                nextCaseId !== activeCase.id ? (
+                  <button
+                    type="button"
+                    onClick={() => requestSelectCase(nextCaseId)}
+                    className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
+                  >
+                    Open Next Unlocked Case ({nextCaseId})
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                ) : onOpenLibrary ? (
+                  <button
+                    type="button"
+                    onClick={requestOpenLibrary}
+                    className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
+                  >
+                    Back to 12-Week List
+                  </button>
+                ) : null
               ) : (
                 <button
                   type="button"
@@ -1391,6 +1543,46 @@ export function IcsrWorkbench({
           ))}
         </div>
       </details>
+
+      {pendingConfirm && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="view-enter max-w-md w-full bg-[#16191F] border border-[#2A303B] rounded-2xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#FBBF24] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-base font-semibold text-[#F3F6FA]">{pendingConfirm.title}</h3>
+                <p className="text-xs text-[#A3ADBC] mt-1 leading-relaxed">{pendingConfirm.message}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="btn-tactile px-4 py-2 text-xs font-semibold text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-white/25 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = pendingConfirm.onConfirm;
+                  setPendingConfirm(null);
+                  fn();
+                }}
+                className="btn-tactile px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#FBBF24] rounded-lg hover:bg-[#FCD34D] cursor-pointer"
+              >
+                {pendingConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

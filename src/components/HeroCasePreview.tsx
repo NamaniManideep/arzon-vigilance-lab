@@ -163,49 +163,14 @@ export function HeroCasePreview({
 
   return (
     <div className="relative w-full h-full flex items-stretch [perspective:1100px]">
-      {/* Delicate biotech orbital ring halo floating behind the panel */}
+      {/* Subtle ambient glow tinted softly by the active step */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-5 flex items-center justify-center overflow-visible"
-      >
-        <div
-          className="absolute inset-6 rounded-3xl opacity-70 transition-colors duration-700"
-          style={{
-            background: `radial-gradient(ellipse 68% 60% at 45% 35%, ${current.glow}, transparent 72%)`,
-          }}
-        />
-        <svg
-          viewBox="0 0 520 520"
-          className="hero-orbital-spin absolute w-[520px] h-[520px] max-w-none opacity-[0.16]"
-          fill="none"
-        >
-          <circle
-            cx="260"
-            cy="260"
-            r="224"
-            stroke="url(#heroOrbitGrad)"
-            strokeWidth="0.9"
-            strokeDasharray="6 10"
-          />
-          <circle
-            cx="260"
-            cy="260"
-            r="176"
-            stroke="rgba(125,211,252,0.4)"
-            strokeWidth="0.7"
-            strokeDasharray="2 9"
-          />
-          <circle cx="484" cy="260" r="3.5" fill="#34D399" />
-          <circle cx="36" cy="260" r="3" fill="#38BDF8" />
-          <defs>
-            <linearGradient id="heroOrbitGrad" x1="0" y1="0" x2="520" y2="520">
-              <stop offset="0%" stopColor="#38BDF8" />
-              <stop offset="55%" stopColor="#34D399" />
-              <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0.15" />
-            </linearGradient>
-          </defs>
-        </svg>
-      </div>
+        className="pointer-events-none absolute -inset-4 rounded-3xl opacity-55 transition-colors duration-700"
+        style={{
+          background: `radial-gradient(ellipse 65% 58% at 50% 35%, ${current.glow}, transparent 72%)`,
+        }}
+      />
 
       {/* Main Precision Obsidian Instrument Box (solid RGBA over WebGL — zero blur stall) */}
       <div

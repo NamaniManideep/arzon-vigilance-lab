@@ -16,6 +16,8 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import { QUIZ_QUESTION_BANK } from '../data/quizBank';
 import {
   buildShuffledExam,
+  computeElapsedSeconds,
+  computeRemainingSeconds,
   EXAM_DURATION_SECONDS,
   EXAM_QUESTION_COUNT,
   formatTimer,
@@ -33,7 +35,11 @@ const CATEGORY_ORDER: QuizQuestion['category'][] = [
   'Quality & Ops',
 ];
 
-export function TimedQuizExam() {
+export function TimedQuizExam({
+  onActiveChange,
+}: {
+  onActiveChange?: (active: boolean) => void;
+}) {
   const { profile, firebaseUser } = useAuth();
   const { assessment, saveAssessment } = useWorkspace();
 
@@ -78,7 +84,28 @@ export function TimedQuizExam() {
     setLastResult(null);
   }, [firebaseUser?.uid]);
 
-  // Restore in-progress exam across page refresh
+  // Notify parent when a timed exam is actively running
+  useEffect(() => {
+    onActiveChange?.(mode === 'active');
+  }, [mode, onActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveChange?.(false);
+    };
+  }, [onActiveChange]);
+
+  // Close submit confirmation modal on Escape
+  useEffect(() => {
+    if (!confirmSubmit) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmSubmit(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmSubmit]);
+
+  // Restore in-progress exam across page refresh (and auto-submit if clock expired while away)
   useEffect(() => {
     try {
       const raw = window.sessionStorage.getItem(draftKey);
@@ -91,12 +118,7 @@ export function TimedQuizExam() {
         currentIdx?: number;
       };
       if (!saved?.attemptSeed || !saved?.startedAtMs) return;
-      const elapsed = Math.floor((Date.now() - saved.startedAtMs) / 1000);
-      const remaining = EXAM_DURATION_SECONDS - elapsed;
-      if (remaining <= 0) {
-        window.sessionStorage.removeItem(draftKey);
-        return;
-      }
+      const remaining = computeRemainingSeconds(saved.startedAtMs, EXAM_DURATION_SECONDS);
       const prepared = buildShuffledExam(QUIZ_QUESTION_BANK, saved.attemptSeed, EXAM_QUESTION_COUNT);
       submittedRef.current = false;
       startedAtRef.current = saved.startedAtMs;
@@ -157,7 +179,7 @@ export function TimedQuizExam() {
         }
         const total = questions.length || EXAM_QUESTION_COUNT;
         const score = Math.round((correct / total) * 100);
-        const timeSpentSec = Math.max(1, EXAM_DURATION_SECONDS - secondsLeft);
+        const timeSpentSec = computeElapsedSeconds(startedAtRef.current, EXAM_DURATION_SECONDS);
         const bestScore = Math.max(score, assessment.quizBestScore ?? assessment.quizScore ?? 0);
 
         await saveAssessment({
@@ -191,26 +213,32 @@ export function TimedQuizExam() {
         setSaving(false);
       }
     },
-    [answers, assessment, attemptSeed, draftKey, questions, saveAssessment, secondsLeft]
+    [answers, assessment, attemptSeed, draftKey, questions, saveAssessment]
   );
 
-  // Live countdown ticker when exam is active
+  // Live wall-clock countdown ticker (resistant to background tab throttling)
   useEffect(() => {
     if (mode !== 'active') return;
-    timerRef.current = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          if (timerRef.current) window.clearInterval(timerRef.current);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    const syncClock = () => {
+      const rem = computeRemainingSeconds(startedAtRef.current, EXAM_DURATION_SECONDS);
+      setSecondsLeft(rem);
+      if (rem <= 0 && timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    syncClock();
+    timerRef.current = window.setInterval(syncClock, 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncClock();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       if (timerRef.current) {
         window.clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [mode]);
 
@@ -525,7 +553,7 @@ export function TimedQuizExam() {
                 const letter = ['A', 'B', 'C', 'D'][optIdx] || String(optIdx + 1);
                 return (
                   <button
-                    key={opt}
+                    key={`${q.id}-${optIdx}`}
                     type="button"
                     onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
                     className={`btn-tactile w-full p-4 rounded-xl border text-left flex items-start gap-3.5 cursor-pointer transition-colors ${

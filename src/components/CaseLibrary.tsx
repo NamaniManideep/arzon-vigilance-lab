@@ -166,7 +166,7 @@ export function CaseLibrary({
                 </>
               ) : (
                 <>
-                  Your current active week is highlighted in <strong className="text-[#34D399]">green</strong>. Click any week chip below to view its 3 cases, pick one to start, and pass <strong className="text-[#F3F6FA]">2 of 3 cases</strong> (≥{minPassAccuracy}%) to unlock the next week.
+                  Your current active week is highlighted in <strong className="text-[#34D399]">green</strong>. Click any week chip below to view its cases, pick one to start, and pass at least <strong className="text-[#F3F6FA]">2 cases</strong> (or the final exam in W12) at ≥{minPassAccuracy}% to unlock the next week.
                 </>
               )}
             </p>
@@ -469,7 +469,7 @@ export function CaseLibrary({
                       <h2 className="text-sm font-semibold text-[#F3F6FA] flex items-center gap-2">
                         {wk === 12
                           ? 'Final Exam Case Study'
-                          : `Week ${wk} Case Studies (${weekCases.length} cases)`}
+                          : `Week ${wk} Case Studies (${weekCases.length} ${weekCases.length === 1 ? 'case' : 'cases'})`}
                         {isCurrent && (
                           <span className="text-[11px] font-medium text-[#34D399]">
                             · Where you left off
@@ -493,12 +493,16 @@ export function CaseLibrary({
                   <p className="text-xs font-mono tabular-nums text-[#94A3B8]">
                     {wStat ? `${wStat.passed}/${wStat.required} passed` : '0/2 passed'}
                     {wk === 6 && ' · Passing unlocks Project 1'}
-                    {wk < 12 && wk !== 6 && isUnlocked && !isPassed && ` · Pass 2 of 3 to unlock W${wk + 1}`}
+                    {wk < 12 && wk !== 6 && isUnlocked && !isPassed && ` · Pass ${wStat?.required ?? 2} of ${wStat?.total ?? weekCases.length} to unlock W${wk + 1}`}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                  {weekCases.map((c, idx) => {
+                  {weekCases.map((c) => {
+                    const realCaseIdx =
+                      SYNTHETIC_CASES.filter((x) => x.weekNumber === c.weekNumber).findIndex(
+                        (x) => x.id === c.id
+                      ) + 1;
                     const unlocked = isCaseUnlocked(c.id);
                     const demoOpen = isLead && isDemoCase(c.id);
                     const cw = caseWorks[c.id];
@@ -537,7 +541,7 @@ export function CaseLibrary({
                                   : 'text-[#475569]'
                               }`}
                             >
-                              W{c.weekNumber} · Case {idx + 1} <span aria-hidden="true" className="text-[#475569] mx-0.5">·</span> {c.id}
+                              W{c.weekNumber} · Case {realCaseIdx} <span aria-hidden="true" className="text-[#475569] mx-0.5">·</span> {c.id}
                             </p>
                             <p
                               className={`text-[11px] font-medium tabular-nums whitespace-nowrap ${

@@ -373,16 +373,17 @@ export function gradeIcsrSubmission(c: SyntheticCase, p: IcsrPayload): CaseGrade
       'Verify temporal relationship between drug start and reaction onset.'
     );
 
-    // 5. MedDRA Coding (require matching PT term and, when a code is provided, matching code too)
+    // 5. MedDRA Coding (require both exact PT term and matching non-empty code)
     const ptMatches = norm(p.meddraPt) === norm(g.primaryPtTerm);
-    const codeMatches = !p.meddraPtCode.trim() || p.meddraPtCode.trim() === g.primaryPtCode;
+    const trimmedCode = p.meddraPtCode.trim();
+    const codeMatches = trimmedCode.length > 0 && trimmedCode === g.primaryPtCode;
     check(
       'meddraPt',
       'MedDRA PT Concept Coding',
       ptMatches && codeMatches,
       false,
       `${g.primaryPtTerm} (${g.primaryPtCode})`,
-      p.meddraPt ? `${p.meddraPt} (${p.meddraPtCode || 'no code'})` : 'Not coded',
+      p.meddraPt ? `${p.meddraPt} (${trimmedCode || 'no code'})` : 'Not coded',
       'Select the exact Preferred Term and matching code using the simulated MedDRA hierarchy.'
     );
 
@@ -691,6 +692,40 @@ export function computeOpsPoints(
   return Math.min(20, Math.round(opsRatio * 20));
 }
 
+export function resolvePreservedCaseScore(
+  existing: { status: 'draft' | 'submitted' | 'graded'; accuracyScore: number; criticalErrorCount: number } | undefined,
+  nextAccuracy: number,
+  nextCriticalCount: number,
+  submitForGrade: boolean
+): {
+  status: 'draft' | 'submitted' | 'graded';
+  accuracyScore: number;
+  criticalErrorCount: number;
+} {
+  const wasGraded = existing?.status === 'graded';
+  if (!submitForGrade && wasGraded) {
+    // Saving a draft edit must never downgrade a previously graded score or re-lock weeks.
+    return {
+      status: 'graded',
+      accuracyScore: existing.accuracyScore,
+      criticalErrorCount: existing.criticalErrorCount,
+    };
+  }
+  if (submitForGrade && wasGraded && existing.accuracyScore >= nextAccuracy) {
+    // Preserve the learner's highest graded accuracy for progression gating.
+    return {
+      status: 'graded',
+      accuracyScore: existing.accuracyScore,
+      criticalErrorCount: existing.accuracyScore === nextAccuracy ? Math.min(existing.criticalErrorCount, nextCriticalCount) : existing.criticalErrorCount,
+    };
+  }
+  return {
+    status: submitForGrade ? 'graded' : 'draft',
+    accuracyScore: nextAccuracy,
+    criticalErrorCount: nextCriticalCount,
+  };
+}
+
 export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -700,7 +735,7 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export function safeSerializeJson(value: unknown, maxLength: number): string {

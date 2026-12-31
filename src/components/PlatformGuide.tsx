@@ -142,37 +142,77 @@ export function PlatformGuide({ onNavigate }: PlatformGuideProps) {
 
       {/* Progression & Unlock Rules */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8]">
-            <ClipboardCheck className="w-4 h-4" />
-            Stage 1 · 12-Week Task
+        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8]">
+              <ClipboardCheck className="w-4 h-4" />
+              Stage 1 · 12-Week Task
+            </div>
+            <p className="text-sm font-semibold text-[#F3F6FA]">2 cases unlock the next week</p>
+            <p className="text-xs text-[#A3ADBC] leading-relaxed">
+              Weeks 1–10 have 3 cases each, Week 11 has 2 cases, and Week 12 has 1 Final Exam case. Score <strong className="text-[#F3F6FA] tabular-nums">&ge;60%</strong> on at least 2 cases in a week (all 2 in Week 11) to unlock the next week.
+            </p>
           </div>
-          <p className="text-sm font-semibold text-[#F3F6FA]">2 of 3 cases unlock next week</p>
-          <p className="text-xs text-[#A3ADBC] leading-relaxed">
-            Each week contains 3 synthetic cases. Score <strong className="text-[#F3F6FA] tabular-nums">&ge;60%</strong> on at least 2 cases to unlock the following week. The 3rd case remains optional extra practice.
-          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate('library')}
+            className="btn-tactile self-start inline-flex items-center gap-1.5 text-xs font-semibold text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer"
+          >
+            Open Case Library
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8]">
-            <BookOpen className="w-4 h-4" />
-            Project 1 · Literature Desk
+        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8]">
+              <BookOpen className="w-4 h-4" />
+              Project 1 · Literature Desk
+            </div>
+            <p className="text-sm font-semibold text-[#F3F6FA]">Unlocks after Week 6</p>
+            <p className="text-xs text-[#A3ADBC] leading-relaxed">
+              Screen all <strong className="text-[#F3F6FA] tabular-nums">12</strong> short medical journal abstracts (PubMed, Embase, and Indian J Pharmacol simulated excerpts). Complete 12/12 to unlock Project 2.
+            </p>
           </div>
-          <p className="text-sm font-semibold text-[#F3F6FA]">Unlocks after Week 6</p>
-          <p className="text-xs text-[#A3ADBC] leading-relaxed">
-            Screen all <strong className="text-[#F3F6FA] tabular-nums">12</strong> short medical journal abstracts (PubMed, Embase, and Indian J Pharmacol simulated excerpts). Complete 12/12 to unlock Project 2.
-          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate('literature')}
+            className="btn-tactile self-start inline-flex items-center gap-1.5 text-xs font-semibold text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer"
+          >
+            Open Literature Desk
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8]">
-            <FileSpreadsheet className="w-4 h-4" />
-            Project 2 · PV Ops &amp; Quality
+        <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8]">
+              <FileSpreadsheet className="w-4 h-4" />
+              Project 2 · PV Ops &amp; Quality
+            </div>
+            <p className="text-sm font-semibold text-[#F3F6FA]">SLA, QC, CAPA &amp; Handover</p>
+            <p className="text-xs text-[#A3ADBC] leading-relaxed">
+              Manage trackers, reconciliation, deviation/CAPA logs, and shift handovers before finishing the <strong className="text-[#F3F6FA]">Exam &amp; Signal Lab</strong> checklist.
+            </p>
           </div>
-          <p className="text-sm font-semibold text-[#F3F6FA]">SLA, QC, CAPA &amp; Handover</p>
-          <p className="text-xs text-[#A3ADBC] leading-relaxed">
-            Manage trackers, reconciliation, deviation/CAPA logs, and shift handovers before finishing the <strong className="text-[#F3F6FA]">Exam &amp; Signal Lab</strong> checklist.
-          </p>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('ops')}
+              className="btn-tactile inline-flex items-center gap-1.5 text-xs font-semibold text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer"
+            >
+              Open Ops Desk
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('assessment')}
+              className="btn-tactile inline-flex items-center gap-1.5 text-xs font-semibold text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+            >
+              Exam &amp; Signal Lab
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </section>
 

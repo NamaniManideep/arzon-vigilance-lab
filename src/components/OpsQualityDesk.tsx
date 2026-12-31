@@ -9,6 +9,7 @@ import {
   Plus,
   Printer,
   Save,
+  Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { PROJECT_DELIVERABLES } from '../data/curriculum';
@@ -24,7 +25,13 @@ import type {
 
 type OpsTab = 'queue' | 'queries' | 'recon' | 'qc' | 'capa' | 'handover';
 
-export function OpsQualityDesk({ onNavigate }: { onNavigate?: (v: AppView) => void }) {
+export function OpsQualityDesk({
+  onNavigate,
+  onDirtyChange,
+}: {
+  onNavigate?: (v: AppView) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const {
     ops,
     saveOps,
@@ -35,12 +42,26 @@ export function OpsQualityDesk({ onNavigate }: { onNavigate?: (v: AppView) => vo
     totalLitCount,
   } = useWorkspace();
   const [draft, setDraft] = useState<OpsQualityWorkspaceState>(ops);
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
-    setDraft(ops);
-  }, [ops]);
+    if (!dirty) setDraft(ops);
+  }, [ops, dirty]);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [tab, setTab] = useState<OpsTab>('queue');
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [confirmHandoverOverwrite, setConfirmHandoverOverwrite] = useState(false);
+
+  const mutateDraft = (updater: (prev: OpsQualityWorkspaceState) => OpsQualityWorkspaceState) => {
+    setDirty(true);
+    setSavedNotice('');
+    setDraft(updater);
+  };
 
   // Add Query form
   const [qCaseRef, setQCaseRef] = useState('AZN-2026-1005');
@@ -135,8 +156,12 @@ const CAPA_TEMPLATE = {
   const handleSave = async () => {
     setSaving(true);
     setSaveError('');
+    setSavedNotice('');
     try {
       await saveOps(draft);
+      setDirty(false);
+      setSavedNotice('Operations desk changes saved.');
+      window.setTimeout(() => setSavedNotice(''), 3000);
     } catch (err) {
       setSaveError(
         err instanceof Error
@@ -148,7 +173,7 @@ const CAPA_TEMPLATE = {
     }
   };
 
-  const generateHandover = () => {
+  const applyCompiledHandover = () => {
     const lines = [
       `SHIFT HANDOVER SUMMARY — ${new Date().toISOString().slice(0, 10)}`,
       `Active Cases in Queue: ${metrics.totalCases} | Overdue SLA: ${metrics.overdue} | On-Time Rate: ${metrics.onTimePct}%`,
@@ -165,7 +190,16 @@ const CAPA_TEMPLATE = {
         .filter((q) => q.status === 'Open' || q.status === 'No Response')
         .map((q) => `- ${q.caseRef} [Attempt ${q.attempt}]: ${q.question} (Due ${q.dueDate})`),
     ];
-    setDraft((prev) => ({ ...prev, handoverNotes: lines.join('\n') }));
+    mutateDraft((prev) => ({ ...prev, handoverNotes: lines.join('\n') }));
+    setConfirmHandoverOverwrite(false);
+  };
+
+  const generateHandover = () => {
+    if (draft.handoverNotes.trim().length > 0) {
+      setConfirmHandoverOverwrite(true);
+      return;
+    }
+    applyCompiledHandover();
   };
 
   const exportQueueCsv = () => {
@@ -328,7 +362,11 @@ const CAPA_TEMPLATE = {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setTab(t.id)}
+                  onClick={() => {
+                    setTab(t.id);
+                    setFormError('');
+                    setConfirmHandoverOverwrite(false);
+                  }}
                   className={`btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                     tab === t.id ? 'bg-[#38BDF8] text-[#08111A] font-semibold' : 'text-[#A3ADBC] hover:text-[#F3F6FA] hover:bg-white/[0.05]'
                   }`}
@@ -404,7 +442,7 @@ const CAPA_TEMPLATE = {
                           onChange={(e) => {
                             const next = [...draft.queue];
                             next[idx] = { ...row, status: e.target.value as OpsQueueItem['status'] };
-                            setDraft((p) => ({ ...p, queue: next }));
+                            mutateDraft((p) => ({ ...p, queue: next }));
                           }}
                           className="px-2 py-1 text-xs border border-[#2A303B] rounded bg-[#0F1114] text-[#F3F6FA]"
                         >
@@ -433,7 +471,11 @@ const CAPA_TEMPLATE = {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!qCaseRef.trim() || !qText.trim()) return;
+                    if (!qCaseRef.trim() || !qText.trim()) {
+                      setFormError('Enter both Case Ref and a follow-up question before adding.');
+                      return;
+                    }
+                    setFormError('');
                     const entry: OpsQueryLogEntry = {
                       id: `QRY-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
                       caseRef: qCaseRef.trim(),
@@ -443,18 +485,22 @@ const CAPA_TEMPLATE = {
                       dueDate: defaultDueIso(7),
                       status: 'Open',
                     };
-                    setDraft((p) => ({ ...p, queries: [entry, ...p.queries] }));
+                    mutateDraft((p) => ({ ...p, queries: [entry, ...p.queries] }));
                     setQText('');
                   }}
                   className="btn-tactile sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add
                 </button>
-                <div className="sm:col-span-12 flex justify-end">
+                <div className="sm:col-span-12 flex items-center justify-between gap-2">
+                  {formError && <p className="text-xs text-[#FECDD3]">{formError}</p>}
                   <button
                     type="button"
-                    onClick={() => setQText(QUERY_TEMPLATE)}
-                    className="text-[11px] font-medium text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer"
+                    onClick={() => {
+                      setQText(QUERY_TEMPLATE);
+                      setFormError('');
+                    }}
+                    className="ml-auto text-[11px] font-medium text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer"
                   >
                     Insert sample PV query wording
                   </button>
@@ -467,19 +513,34 @@ const CAPA_TEMPLATE = {
                       <p className="font-mono text-[#38BDF8]">{q.caseRef} · Attempt {q.attempt} · Sent {q.sentDate} · Due {q.dueDate}</p>
                       <p className="text-[#F3F6FA] mt-1">{q.question}</p>
                     </div>
-                    <select
-                      value={q.status}
-                      onChange={(e) => {
-                        const next = [...draft.queries];
-                        next[idx] = { ...q, status: e.target.value as OpsQueryLogEntry['status'] };
-                        setDraft((p) => ({ ...p, queries: next }));
-                      }}
-                      className="px-2.5 py-1.5 text-xs border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA] shrink-0"
-                    >
-                      {['Open', 'Responded', 'No Response', 'Closed'].map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        value={q.status}
+                        onChange={(e) => {
+                          const next = [...draft.queries];
+                          next[idx] = { ...q, status: e.target.value as OpsQueryLogEntry['status'] };
+                          mutateDraft((p) => ({ ...p, queries: next }));
+                        }}
+                        className="px-2.5 py-1.5 text-xs border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA]"
+                      >
+                        {['Open', 'Responded', 'No Response', 'Closed'].map((s) => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        aria-label="Delete query entry"
+                        onClick={() =>
+                          mutateDraft((p) => ({
+                            ...p,
+                            queries: p.queries.filter((item) => item.id !== q.id),
+                          }))
+                        }
+                        className="p-1.5 text-[#7A8597] hover:text-[#FB7185] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -488,22 +549,32 @@ const CAPA_TEMPLATE = {
 
           {tab === 'recon' && (
             <div className="space-y-3">
-              {draft.reconciliation.map((r, idx) => (
-                <div key={r.id} className="p-4 border border-[#2A303B] bg-[#0F1114] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+              {draft.reconciliation.map((r, idx) => {
+                const variance = r.sourceCount - r.dbCount;
+                const needsNote = r.reconciled && variance !== 0 && !r.discrepancyNote.trim();
+                return (
+                <div key={r.id} className={`p-4 border rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs bg-[#0F1114] ${needsNote ? 'border-[#FBBF24]/60' : 'border-[#2A303B]'}`}>
                   <div className="flex-1">
                     <p className="font-semibold text-[#F3F6FA]">{r.check}</p>
                     <p className="font-mono text-[#A3ADBC] tabular-nums mt-0.5">
-                      Source Count: {r.sourceCount} · Database Count: {r.dbCount} · Variance: {r.sourceCount - r.dbCount}
+                      Source Count: {r.sourceCount} · Database Count: {r.dbCount} · Variance: {variance}
                     </p>
                     <input
                       value={r.discrepancyNote}
+                      placeholder="Explain any variance before marking reconciled..."
                       onChange={(e) => {
                         const next = [...draft.reconciliation];
                         next[idx] = { ...r, discrepancyNote: e.target.value };
-                        setDraft((p) => ({ ...p, reconciliation: next }));
+                        mutateDraft((p) => ({ ...p, reconciliation: next }));
                       }}
-                      className="w-full mt-2 px-2.5 py-1.5 text-xs border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA]"
+                      className="w-full mt-2 px-2.5 py-1.5 text-xs border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA] placeholder-[#7A8597]"
                     />
+                    {needsNote && (
+                      <p className="text-[11px] text-[#FBBF24] mt-1.5 inline-flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        Add a discrepancy explanation to justify reconciling a non-zero variance ({variance}).
+                      </p>
+                    )}
                   </div>
                   <label className="flex items-center gap-2 font-semibold cursor-pointer shrink-0">
                     <input
@@ -512,7 +583,7 @@ const CAPA_TEMPLATE = {
                       onChange={(e) => {
                         const next = [...draft.reconciliation];
                         next[idx] = { ...r, reconciled: e.target.checked };
-                        setDraft((p) => ({ ...p, reconciliation: next }));
+                        mutateDraft((p) => ({ ...p, reconciliation: next }));
                       }}
                       className="accent-[#34D399]"
                     />
@@ -521,7 +592,8 @@ const CAPA_TEMPLATE = {
                     </span>
                   </label>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -541,7 +613,11 @@ const CAPA_TEMPLATE = {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!qcCaseRef.trim() || !qcField.trim() || !qcDesc.trim()) return;
+                    if (!qcCaseRef.trim() || !qcField.trim() || !qcDesc.trim()) {
+                      setFormError('Enter Case Ref, Field, and Error description before logging a QC error.');
+                      return;
+                    }
+                    setFormError('');
                     const item: OpsQcErrorEntry = {
                       id: `QC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
                       caseRef: qcCaseRef.trim(),
@@ -552,7 +628,7 @@ const CAPA_TEMPLATE = {
                       rootCause: qcRoot.trim() || 'Under review',
                       status: 'Open',
                     };
-                    setDraft((p) => ({ ...p, qcErrors: [item, ...p.qcErrors] }));
+                    mutateDraft((p) => ({ ...p, qcErrors: [item, ...p.qcErrors] }));
                     setQcField(''); setQcDesc(''); setQcFix(''); setQcRoot('');
                   }}
                   className="btn-tactile inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
@@ -560,6 +636,7 @@ const CAPA_TEMPLATE = {
                   <Plus className="w-3.5 h-3.5" /> Log QC Error
                 </button>
               </div>
+              {formError && <p className="text-xs text-[#FECDD3]">{formError}</p>}
 
               <div className="divide-y divide-white/[0.06] border border-[#2A303B] bg-[#0F1114] rounded-lg">
                 {draft.qcErrors.map((err, idx) => (
@@ -575,19 +652,34 @@ const CAPA_TEMPLATE = {
                       <p className="text-[#CBD5E1]">{err.errorDescription}</p>
                       <p className="text-[11px] text-[#7A8597]">Fix: {err.correctedValue} · Root cause: {err.rootCause}</p>
                     </div>
-                    <select
-                      value={err.status}
-                      onChange={(e) => {
-                        const next = [...draft.qcErrors];
-                        next[idx] = { ...err, status: e.target.value as OpsQcErrorEntry['status'] };
-                        setDraft((p) => ({ ...p, qcErrors: next }));
-                      }}
-                      className="px-2.5 py-1.5 text-xs border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA] shrink-0"
-                    >
-                      {['Open', 'Corrected', 'Verified'].map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        value={err.status}
+                        onChange={(e) => {
+                          const next = [...draft.qcErrors];
+                          next[idx] = { ...err, status: e.target.value as OpsQcErrorEntry['status'] };
+                          mutateDraft((p) => ({ ...p, qcErrors: next }));
+                        }}
+                        className="px-2.5 py-1.5 text-xs border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA]"
+                      >
+                        {['Open', 'Corrected', 'Verified'].map((s) => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        aria-label="Delete QC error entry"
+                        onClick={() =>
+                          mutateDraft((p) => ({
+                            ...p,
+                            qcErrors: p.qcErrors.filter((item) => item.id !== err.id),
+                          }))
+                        }
+                        className="p-1.5 text-[#7A8597] hover:text-[#FB7185] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -626,10 +718,20 @@ const CAPA_TEMPLATE = {
                   <button
                     type="button"
                     onClick={() => {
-                      if (!capaTitle.trim()) return;
+                      if (!capaTitle.trim()) {
+                        setFormError('Enter a deviation issue title before adding a CAPA.');
+                        return;
+                      }
+                      setFormError('');
+                      const maxNum = draft.capas.reduce((max, item) => {
+                        const m = item.deviationRef.match(/(\d+)$/);
+                        const n = m ? Number(m[1]) : 0;
+                        return Math.max(max, Number.isFinite(n) ? n : 0);
+                      }, 19);
+                      const nextRefNum = String(maxNum + 1).padStart(3, '0');
                       const entry: OpsCapaEntry = {
                         id: `CAPA-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                        deviationRef: `DEV-2026-0${draft.capas.length + 20}`,
+                        deviationRef: `DEV-2026-${nextRefNum}`,
                         issueTitle: capaTitle.trim(),
                         classification: capaClass,
                         rootCause: capaRoot.trim(),
@@ -640,7 +742,7 @@ const CAPA_TEMPLATE = {
                         dueDate: capaDue,
                         status: 'Open',
                       };
-                      setDraft((p) => ({ ...p, capas: [entry, ...p.capas] }));
+                      mutateDraft((p) => ({ ...p, capas: [entry, ...p.capas] }));
                       setCapaTitle(''); setCapaRoot(''); setCapaCorrective(''); setCapaPreventive('');
                     }}
                     className="btn-tactile inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer"
@@ -648,17 +750,47 @@ const CAPA_TEMPLATE = {
                     <Plus className="w-3.5 h-3.5" /> Add CAPA
                   </button>
                 </div>
+                {formError && <p className="text-xs text-[#FECDD3]">{formError}</p>}
               </div>
 
               <div className="space-y-3">
-                {draft.capas.map((c) => (
-                  <div key={c.id} className="p-4 border border-[#2A303B] bg-[#0F1114] rounded-lg text-xs space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
+                {draft.capas.map((c, idx) => (
+                  <div key={c.id} className="p-4 border border-[#2A303B] bg-[#0F1114] rounded-lg text-xs space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <p className="font-semibold text-[#F3F6FA]">
                         <span className="font-mono text-[#38BDF8] mr-2">{c.deviationRef}</span>
                         {c.issueTitle}
                       </p>
-                      <span className="font-semibold text-[#A3ADBC] whitespace-nowrap">{c.classification} · Due {c.dueDate}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-semibold text-[#A3ADBC] whitespace-nowrap">{c.classification} · Due {c.dueDate}</span>
+                        <select
+                          aria-label={`Status for ${c.deviationRef}`}
+                          value={c.status}
+                          onChange={(e) => {
+                            const next = [...draft.capas];
+                            next[idx] = { ...c, status: e.target.value as OpsCapaEntry['status'] };
+                            mutateDraft((p) => ({ ...p, capas: next }));
+                          }}
+                          className="px-2 py-1 text-[11px] border border-[#2A303B] rounded bg-[#16191F] text-[#F3F6FA]"
+                        >
+                          {(['Open', 'In Progress', 'Closed'] as const).map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${c.deviationRef}`}
+                          onClick={() =>
+                            mutateDraft((p) => ({
+                              ...p,
+                              capas: p.capas.filter((item) => item.id !== c.id),
+                            }))
+                          }
+                          className="p-1 text-[#7A8597] hover:text-[#FB7185] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <p className="text-[#CBD5E1]"><strong className="text-[#F3F6FA]">Root Cause:</strong> {c.rootCause || '—'}</p>
                     <p className="text-[#CBD5E1]"><strong className="text-[#F3F6FA]">Corrective Action:</strong> {c.correctiveAction || '—'}</p>
@@ -692,15 +824,52 @@ const CAPA_TEMPLATE = {
                   </button>
                 </div>
               </div>
+              {confirmHandoverOverwrite && (
+                <div className="no-print p-3 rounded-lg bg-[#F59E0B]/10 border border-[#FBBF24]/40 flex flex-wrap items-center justify-between gap-2 text-xs text-[#FDE68A]">
+                  <span>Replace your current handover notes with the auto-compiled shift summary?</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmHandoverOverwrite(false)}
+                      className="px-2.5 py-1 rounded border border-[#2A303B] bg-[#0F1114] text-[#CBD5E1] cursor-pointer"
+                    >
+                      Keep Mine
+                    </button>
+                    <button
+                      type="button"
+                      onClick={applyCompiledHandover}
+                      className="px-2.5 py-1 rounded bg-[#FBBF24] text-[#08111A] font-semibold cursor-pointer"
+                    >
+                      Replace Notes
+                    </button>
+                  </div>
+                </div>
+              )}
               <textarea
                 rows={12}
                 value={draft.handoverNotes}
-                onChange={(e) => setDraft((p) => ({ ...p, handoverNotes: e.target.value }))}
+                onChange={(e) => mutateDraft((p) => ({ ...p, handoverNotes: e.target.value }))}
                 placeholder="Click Auto-Compile from Queue or write your shift handover summary..."
                 className="w-full px-4 py-3 text-xs font-mono leading-relaxed border border-[#2A303B] rounded-lg bg-[#0F1114] text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
               />
             </div>
           )}
+
+          {/* Compact Save Bar inside every Ops tab (mobile & long-scroll friendly) */}
+          <div className="no-print mt-5 pt-4 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <span className={`text-xs ${savedNotice ? 'text-[#34D399]' : dirty ? 'text-[#FBBF24]' : 'text-[#7A8597]'}`}>
+              {savedNotice || (dirty ? 'Unsaved changes in Operations Desk' : 'All changes saved')}
+            </span>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? 'Saving...' : 'Save Ops Desk'}
+            </button>
+          </div>
         </div>
       </div>
 

@@ -29,6 +29,7 @@ import {
   gradeIcsrSubmission,
   MIN_PASS_ACCURACY_TO_UNLOCK,
   REQUIRED_CASES_PER_WEEK,
+  resolvePreservedCaseScore,
   safeSerializeJson,
   type WeekUnlockProgress,
 } from '../lib/pvEngine';
@@ -79,6 +80,8 @@ const DEFAULT_ASSESSMENT_STATE: AssessmentWorkspaceState = {
 
 interface WorkspaceContextValue {
   loading: boolean;
+  loadError: string;
+  retryLoad: () => void;
   caseWorks: Record<string, CaseWorkRecord>;
   literature: LiteratureWorkspaceState;
   ops: OpsQualityWorkspaceState;
@@ -98,8 +101,9 @@ interface WorkspaceContextValue {
     abstractText: string,
     drug?: string,
     event?: string,
-    targetCaseId?: string
-  ) => Promise<void>;
+    targetCaseId?: string,
+    draftOverride?: LiteratureWorkspaceState
+  ) => Promise<LiteratureWorkspaceState | undefined>;
   unlockedWeek: number;
   weekProgress: Record<number, WeekUnlockProgress>;
   requiredCasesPerWeek: number;
@@ -138,6 +142,14 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { authReady, firebaseUser, profile, isTrainer, isLead, isApproved, touchActivity } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [failedDocs, setFailedDocs] = useState<{
+    caseWork?: boolean;
+    literature?: boolean;
+    ops?: boolean;
+    assessment?: boolean;
+  }>({});
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [caseWorks, setCaseWorks] = useState<Record<string, CaseWorkRecord>>({});
   const [literature, setLiterature] = useState<LiteratureWorkspaceState>(DEFAULT_LIT_STATE);
   const [ops, setOps] = useState<OpsQualityWorkspaceState>(DEFAULT_OPS_STATE);
@@ -146,6 +158,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [reminders, setReminders] = useState<ReminderRecord[]>([]);
   const [saveStatus, setSaveStatus] = useState('');
   const [trainerUnlockAll, setTrainerUnlockAll] = useState(true);
+
+  const retryLoad = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   const uid = firebaseUser?.uid;
   const onboardingComplete = profile?.onboardingComplete;
@@ -159,6 +175,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setTrainerReview(null);
       setReminders([]);
       setSaveStatus('');
+      setLoadError('');
+      setFailedDocs({});
       setLoading(false);
       return;
     }
@@ -166,37 +184,64 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     async function hydrate() {
       setLoading(true);
+      setLoadError('');
+      const nextFailed: {
+        caseWork?: boolean;
+        literature?: boolean;
+        ops?: boolean;
+        assessment?: boolean;
+      } = {};
+      const nextCases: Record<string, CaseWorkRecord> = {};
       try {
         // 1. Load ICSR caseWork subcollection (bounded)
         const cwPath = `users/${uid}/caseWork`;
-        const cwSnap = await getDocs(query(collection(db, cwPath), limit(60)));
-        const nextCases: Record<string, CaseWorkRecord> = {};
-        cwSnap.forEach((d) => {
-          const data = d.data();
-          try {
-            const parsed = JSON.parse(String(data.payloadJson || '{}'));
-            nextCases[d.id] = {
-              caseId: d.id,
-              ownerId: String(data.ownerId || uid),
-              status: data.status || 'draft',
-              isFinalExam: Boolean(data.isFinalExam),
-              accuracyScore: Number(data.accuracyScore || 0),
-              criticalErrorCount: Number(data.criticalErrorCount || 0),
-              payload: parsed.payload || parsed,
-              grade: parsed.grade,
-              updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || undefined,
-            };
-          } catch {
-            // ignore corrupt JSON
-          }
-        });
+        try {
+          const cwSnap = await getDocs(query(collection(db, cwPath), limit(60)));
+          cwSnap.forEach((d) => {
+            const data = d.data();
+            try {
+              const parsed = JSON.parse(String(data.payloadJson || '{}'));
+              nextCases[d.id] = {
+                caseId: d.id,
+                ownerId: String(data.ownerId || uid),
+                status: data.status || 'draft',
+                isFinalExam: Boolean(data.isFinalExam),
+                accuracyScore: Number(data.accuracyScore || 0),
+                criticalErrorCount: Number(data.criticalErrorCount || 0),
+                payload: parsed.payload || parsed,
+                grade: parsed.grade,
+                updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || undefined,
+              };
+            } catch {
+              // ignore corrupt JSON
+            }
+          });
+        } catch (err) {
+          console.error('Failed to load caseWork:', err);
+          nextFailed.caseWork = true;
+        }
 
         // 2. Load workspace docs + trainer review + direct reminders (bounded)
         const wsPath = `users/${uid}/workspace`;
-        const [litSnap, opsSnap, asmSnap, revSnap, remSnap] = await Promise.all([
-          getDoc(doc(db, wsPath, 'literature')).catch(() => null),
-          getDoc(doc(db, wsPath, 'ops')).catch(() => null),
-          getDoc(doc(db, wsPath, 'assessment')).catch(() => null),
+        const [litRes, opsRes, asmRes, revSnap, remSnap] = await Promise.all([
+          getDoc(doc(db, wsPath, 'literature'))
+            .then((snap) => ({ ok: true as const, snap }))
+            .catch((err) => {
+              console.error('Failed to load literature workspace:', err);
+              return { ok: false as const, snap: null };
+            }),
+          getDoc(doc(db, wsPath, 'ops'))
+            .then((snap) => ({ ok: true as const, snap }))
+            .catch((err) => {
+              console.error('Failed to load ops workspace:', err);
+              return { ok: false as const, snap: null };
+            }),
+          getDoc(doc(db, wsPath, 'assessment'))
+            .then((snap) => ({ ok: true as const, snap }))
+            .catch((err) => {
+              console.error('Failed to load assessment workspace:', err);
+              return { ok: false as const, snap: null };
+            }),
           getDoc(doc(db, 'trainerReviews', uid!)).catch(() => null),
           getDocs(
             query(
@@ -207,34 +252,57 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           ).catch(() => null),
         ]);
 
+        if (!litRes.ok) nextFailed.literature = true;
+        if (!opsRes.ok) nextFailed.ops = true;
+        if (!asmRes.ok) nextFailed.assessment = true;
+
         if (!cancelled) {
-          setCaseWorks(nextCases);
-          if (litSnap?.exists()) {
-            try {
-              setLiterature(JSON.parse(String(litSnap.data().payloadJson)));
-            } catch {
+          setFailedDocs(nextFailed);
+          const failedLabels = [
+            nextFailed.caseWork ? 'Cases' : null,
+            nextFailed.literature ? 'Literature Desk' : null,
+            nextFailed.ops ? 'Ops & Quality' : null,
+            nextFailed.assessment ? 'Exam & Assessment' : null,
+          ].filter(Boolean);
+          if (failedLabels.length > 0) {
+            setLoadError(
+              `Could not load your saved data for: ${failedLabels.join(', ')}. Saving is paused for those sections to protect your existing progress.`
+            );
+          }
+
+          if (!nextFailed.caseWork) setCaseWorks(nextCases);
+          if (litRes.ok) {
+            if (litRes.snap.exists()) {
+              try {
+                setLiterature(JSON.parse(String(litRes.snap.data().payloadJson)));
+              } catch {
+                setLiterature(DEFAULT_LIT_STATE);
+              }
+            } else {
               setLiterature(DEFAULT_LIT_STATE);
             }
-          } else {
-            setLiterature(DEFAULT_LIT_STATE);
           }
-          if (opsSnap?.exists()) {
-            try {
-              setOps(JSON.parse(String(opsSnap.data().payloadJson)));
-            } catch {
+          if (opsRes.ok) {
+            if (opsRes.snap.exists()) {
+              try {
+                setOps(JSON.parse(String(opsRes.snap.data().payloadJson)));
+              } catch {
+                setOps(DEFAULT_OPS_STATE);
+              }
+            } else {
               setOps(DEFAULT_OPS_STATE);
             }
-          } else {
-            setOps(DEFAULT_OPS_STATE);
           }
-          if (asmSnap?.exists()) {
-            try {
-              setAssessment(JSON.parse(String(asmSnap.data().payloadJson)));
-            } catch {
+          if (asmRes.ok) {
+            if (asmRes.snap.exists()) {
+              try {
+                setAssessment(JSON.parse(String(asmRes.snap.data().payloadJson)));
+              } catch {
+                setAssessment(DEFAULT_ASSESSMENT_STATE);
+              }
+            } else {
               setAssessment(DEFAULT_ASSESSMENT_STATE);
             }
-          } else {
-            setAssessment(DEFAULT_ASSESSMENT_STATE);
           }
           if (revSnap?.exists()) {
             const r = revSnap.data();
@@ -274,6 +342,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         console.error('Workspace hydrate error:', err);
+        if (!cancelled) {
+          setLoadError('Could not load your workspace from the server. Please retry before saving changes.');
+          setFailedDocs({ caseWork: true, literature: true, ops: true, assessment: true });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -283,7 +355,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [authReady, uid, onboardingComplete, isApproved]);
+  }, [authReady, uid, onboardingComplete, isApproved, reloadNonce]);
 
   const showSaved = useCallback((label: string) => {
     setSaveStatus(label);
@@ -313,6 +385,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const saveCaseWork = useCallback(
     async (caseId: string, payload: IcsrPayload, submitForGrade = false): Promise<CaseWorkRecord> => {
       if (!uid) throw new Error('Not authenticated');
+      if (failedDocs.caseWork) {
+        throw new Error('Your saved cases failed to load. Please retry loading before saving changes.');
+      }
       const spec = SYNTHETIC_CASES.find((c) => c.id === caseId);
       if (!spec) {
         throw new Error(`Unknown case ID: ${caseId}`);
@@ -339,8 +414,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           'Your Final Exam case is already graded and locked. Contact an administrator if a reset is required.'
         );
       }
-      const status: 'draft' | 'submitted' | 'graded' = submitForGrade ? 'graded' : existing?.status === 'graded' ? 'graded' : 'draft';
-      const serialized = safeSerializeJson({ payload, grade }, 59500);
+      const preserved = resolvePreservedCaseScore(
+        existing,
+        grade.accuracyScore,
+        grade.criticalErrors.length,
+        submitForGrade
+      );
+      const storedGrade = submitForGrade || !existing?.grade ? grade : existing.grade;
+      const serialized = safeSerializeJson({ payload, grade: storedGrade }, 59500);
       const path = `users/${uid}/caseWork/${caseId}`;
 
       try {
@@ -348,9 +429,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const snap = await getDoc(ref);
         if (snap.exists()) {
           await updateDoc(ref, {
-            status,
-            accuracyScore: grade.accuracyScore,
-            criticalErrorCount: grade.criticalErrors.length,
+            status: preserved.status,
+            accuracyScore: preserved.accuracyScore,
+            criticalErrorCount: preserved.criticalErrorCount,
             payloadJson: serialized,
             updatedAt: serverTimestamp(),
           });
@@ -358,10 +439,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           await setDoc(ref, {
             caseId,
             ownerId: uid,
-            status,
+            status: preserved.status,
             isFinalExam,
-            accuracyScore: grade.accuracyScore,
-            criticalErrorCount: grade.criticalErrors.length,
+            accuracyScore: preserved.accuracyScore,
+            criticalErrorCount: preserved.criticalErrorCount,
             payloadJson: serialized,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -374,20 +455,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const record: CaseWorkRecord = {
         caseId,
         ownerId: uid,
-        status,
+        status: preserved.status,
         isFinalExam,
-        accuracyScore: grade.accuracyScore,
-        criticalErrorCount: grade.criticalErrors.length,
+        accuracyScore: preserved.accuracyScore,
+        criticalErrorCount: preserved.criticalErrorCount,
         payload,
-        grade,
+        grade: storedGrade,
         updatedAt: new Date().toISOString(),
       };
       setCaseWorks((prev) => ({ ...prev, [caseId]: record }));
       touchActivity();
-      showSaved(submitForGrade ? `Graded (${grade.accuracyScore}%)` : 'Draft saved');
+      showSaved(
+        submitForGrade
+          ? preserved.accuracyScore > grade.accuracyScore
+            ? `Attempt ${grade.accuracyScore}% · Best ${preserved.accuracyScore}% kept`
+            : `Graded (${grade.accuracyScore}%)`
+          : 'Draft saved'
+      );
       return record;
     },
-    [uid, isLead, isTrainer, profile?.unlockedWeekOverride, caseWorks, showSaved, touchActivity]
+    [uid, failedDocs.caseWork, isLead, isTrainer, profile?.unlockedWeekOverride, caseWorks, showSaved, touchActivity]
   );
 
   const saveLiterature = useCallback(
@@ -395,6 +482,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!uid) return;
       if (isLead) {
         throw new Error('Project 1 (Literature Desk) is locked in Free Demo mode. Enroll to save screenings.');
+      }
+      if (failedDocs.literature) {
+        throw new Error('Your Literature Desk data failed to load. Please retry loading before saving.');
       }
       const screenedCount = Object.values(next.screenings).filter((s) => s.decision !== 'unscreened').length;
       const includedCount = Object.values(next.screenings).filter((s) => s.decision === 'include' || s.decision === 'escalate').length;
@@ -426,7 +516,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, path);
       }
     },
-    [uid, isLead, showSaved, touchActivity]
+    [uid, isLead, failedDocs.literature, showSaved, touchActivity]
   );
 
   const saveOps = useCallback(
@@ -434,6 +524,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!uid) return;
       if (isLead) {
         throw new Error('Project 2 (PV Ops & Quality Desk) is locked in Free Demo mode. Enroll to save updates.');
+      }
+      if (failedDocs.ops) {
+        throw new Error('Your Operations Desk data failed to load. Please retry loading before saving.');
       }
       const serialized = safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/ops`;
@@ -463,13 +556,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, path);
       }
     },
-    [uid, isLead, showSaved, touchActivity]
+    [uid, isLead, failedDocs.ops, showSaved, touchActivity]
   );
 
   const saveAssessment = useCallback(
     async (next: AssessmentWorkspaceState) => {
       if (!uid) return;
-      const serialized = safeSerializeJson(next, 39500);
+      if (failedDocs.assessment) {
+        throw new Error('Your Assessment data failed to load. Please retry loading before saving.');
+      }
+      const serialized = safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/assessment`;
       try {
         const ref = doc(db, 'users', uid, 'workspace', 'assessment');
@@ -497,7 +593,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, path);
       }
     },
-    [uid, showSaved, touchActivity]
+    [uid, failedDocs.assessment, showSaved, touchActivity]
   );
 
   const promoteLitToCase = useCallback(
@@ -507,9 +603,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       abstractText: string,
       drug?: string,
       event?: string,
-      targetCaseId?: string
-    ) => {
-      if (isLead) return;
+      targetCaseId?: string,
+      draftOverride?: LiteratureWorkspaceState
+    ): Promise<LiteratureWorkspaceState | undefined> => {
+      if (isLead) return undefined;
+      const baseLit = draftOverride ?? literature;
       const targetSpec = targetCaseId
         ? SYNTHETIC_CASES.find((c) => c.id === targetCaseId)
         : undefined;
@@ -527,26 +625,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           await saveCaseWork(targetSpec.id, updated, false);
         }
       }
+      const existingEntry = baseLit.screenings[abstractId] || {
+        abstractId,
+        decision: 'include' as const,
+        rationale: '',
+        duplicateCheckDone: false,
+        duplicateMatchId: '',
+        extractionSummary: '',
+        escalationNote: '',
+      };
       const nextLit: LiteratureWorkspaceState = {
-        ...literature,
+        ...baseLit,
         screenings: {
-          ...literature.screenings,
+          ...baseLit.screenings,
           [abstractId]: {
-            ...(literature.screenings[abstractId] || {
-              abstractId,
-              decision: 'include',
-              rationale: '',
-              duplicateCheckDone: false,
-              duplicateMatchId: '',
-              extractionSummary: '',
-              escalationNote: '',
-            }),
-            decision: literature.screenings[abstractId]?.decision === 'escalate' ? 'escalate' : 'include',
+            ...existingEntry,
+            decision: existingEntry.decision === 'escalate' ? 'escalate' : 'include',
             ...(targetSpec ? { promotedCaseId: targetSpec.id } : {}),
           },
         },
       };
       await saveLiterature(nextLit);
+      return nextLit;
     },
     [isLead, isTrainer, caseWorks, literature, saveCaseWork, saveLiterature]
   );
@@ -715,6 +815,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     <WorkspaceContext.Provider
       value={{
         loading,
+        loadError,
+        retryLoad,
         caseWorks,
         literature,
         ops,

@@ -110,6 +110,7 @@ export function OverviewDashboard({
   const opsDone =
     ops.reconciliation.every((r) => r.reconciled) &&
     ops.qcErrors.every((q) => q.status !== 'Open') &&
+    ops.capas.length >= 2 &&
     ops.handoverNotes.trim().length > 40;
   const examDone = Boolean(
     assessment.quizSubmitted && progress.finalExamSubmitted && progress.finalExamAccuracy >= 90
@@ -130,8 +131,9 @@ export function OverviewDashboard({
   const opsChecksDone =
     (ops.reconciliation.every((r) => r.reconciled) ? 1 : 0) +
     (ops.qcErrors.every((q) => q.status !== 'Open') ? 1 : 0) +
+    (ops.capas.length >= 2 ? 1 : 0) +
     (ops.handoverNotes.trim().length > 40 ? 1 : 0);
-  const opsPct = isLead ? 0 : Math.round((opsChecksDone / 3) * 100);
+  const opsPct = isLead ? 0 : Math.round((opsChecksDone / 4) * 100);
   const examChecksDone =
     (assessment.quizSubmitted ? 1 : 0) +
     (progress.finalExamSubmitted && progress.finalExamAccuracy >= 90 ? 1 : 0) +
@@ -285,8 +287,8 @@ export function OverviewDashboard({
     }
     if (idx === 2) {
       return [
-        { text: 'Clear overdue deadlines (SLA) and log follow-up questions', done: ops.queue.every((q) => q.status !== 'Overdue') },
         { text: 'Mark source-to-database checks reconciled & close open QC errors', done: ops.reconciliation.every((r) => r.reconciled) && openQcCount === 0 },
+        { text: 'Log at least 2 deviation/CAPA plans with root cause', done: ops.capas.length >= 2 },
         { text: 'Compile your shift handover summary & save', done: ops.handoverNotes.trim().length > 40 },
       ];
     }
@@ -952,7 +954,7 @@ export function OverviewDashboard({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
             <div>
               <p className="text-xs font-mono text-[#38BDF8] mb-1">
-                Sequential Unlock Policy <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Click any unlocked week to jump right to its 3 cases
+                Sequential Unlock Policy <span aria-hidden="true" className="text-[#475569] mx-1">·</span> Click any unlocked week to jump right to its cases
               </p>
               <h2 className="text-lg font-semibold text-[#F3F6FA]">Weekly Unlock Map (Weeks 1–12)</h2>
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#A3ADBC] mt-1.5">
@@ -1086,7 +1088,11 @@ export function OverviewDashboard({
               <button
                 key={proj.title}
                 type="button"
-                onClick={() => (proj.view === 'library' ? onOpenWeek('all') : onNavigate(proj.view))}
+                onClick={() =>
+                  proj.view === 'library'
+                    ? onOpenWeek(proj.cta === 'Finish Week 6 First' ? unlockedWeek : 'all')
+                    : onNavigate(proj.view)
+                }
                 className={`card-interactive group text-left bg-[#16191F] border rounded-2xl overflow-hidden flex flex-col justify-between cursor-pointer ${
                   proj.locked ? 'border-white/[0.08] opacity-85' : 'border-[#2A303B]'
                 }`}

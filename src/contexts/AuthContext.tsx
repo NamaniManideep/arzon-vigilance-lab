@@ -11,7 +11,7 @@ import {
   updateProfile as firebaseUpdateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { INVITE_CODE_REGEX } from '../lib/adminOps';
 import {
   auth,
@@ -902,6 +902,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (cleanMobile.length >= 7) {
           payload.mobileNumber = cleanMobile;
           localPatch.mobileNumber = cleanMobile;
+        } else if (cleanMobile.length === 0 && profile.mobileNumber) {
+          payload.mobileNumber = deleteField();
+          localPatch.mobileNumber = undefined;
         }
       }
       if (data.degree !== undefined) {
