@@ -2,15 +2,21 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   writeBatch,
+  type CollectionReference,
+  type DocumentData,
   type DocumentReference,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { SYNTHETIC_CASES } from '../data/cases';
 import { LITERATURE_ABSTRACTS } from '../data/literatureAndQuiz';
@@ -24,6 +30,7 @@ import {
   MIN_PASS_ACCURACY_TO_UNLOCK,
   safeSerializeJson,
 } from './pvEngine';
+import { paginateWithCursor } from './pagination';
 import {
   DEMO_CASE_IDS,
   type ApprovalStatus,
@@ -42,6 +49,25 @@ import {
 export const MAX_SUPER_ADMINS = 2;
 export const INVITE_CODE_REGEX = /^ARZ-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+async function fetchAllCollectionDocs(
+  colRef: CollectionReference<DocumentData>,
+  pageSize = 500,
+  maxPages = 20
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  return paginateWithCursor<QueryDocumentSnapshot<DocumentData>, QueryDocumentSnapshot<DocumentData>>(
+    async (cursor, size) => {
+      const q = cursor
+        ? query(colRef, orderBy(documentId()), startAfter(cursor), limit(size))
+        : query(colRef, orderBy(documentId()), limit(size));
+      const snap = await getDocs(q);
+      const last = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      return { items: snap.docs, nextCursor: last };
+    },
+    pageSize,
+    maxPages
+  );
+}
 
 export interface CleanSlateSummary {
   users: number;
@@ -148,9 +174,9 @@ export function generateInviteCode(): string {
 }
 
 export async function listStudentInvites(): Promise<StudentInviteRecord[]> {
-  const snap = await getDocs(query(collection(db, 'studentInvites'), limit(200)));
+  const inviteDocs = await fetchAllCollectionDocs(collection(db, 'studentInvites'), 500);
   const invites: StudentInviteRecord[] = [];
-  snap.forEach((d) => {
+  inviteDocs.forEach((d) => {
     const data = d.data();
     const rawStatus = String(data.status || 'active');
     const status: StudentInviteStatus =
@@ -735,17 +761,17 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
   superAdmins: TrainerRegistryEntry[];
   auditLogs: AuditLogRecord[];
 }> {
-  const [usersSnap, remindersSnap, reviewsSnap, adminsSnap, superAdminsSnap, auditSnap] = await Promise.all([
-    getDocs(query(collection(db, 'users'), limit(1000))),
-    getDocs(query(collection(db, 'reminders'), limit(1000))).catch(() => null),
-    getDocs(query(collection(db, 'trainerReviews'), limit(1000))).catch(() => null),
+  const [userDocs, reminderDocs, reviewDocs, adminsSnap, superAdminsSnap, auditSnap] = await Promise.all([
+    fetchAllCollectionDocs(collection(db, 'users'), 500),
+    fetchAllCollectionDocs(collection(db, 'reminders'), 500).catch(() => null),
+    fetchAllCollectionDocs(collection(db, 'trainerReviews'), 500).catch(() => null),
     getDocs(query(collection(db, 'admins'), limit(100))).catch(() => null),
     getDocs(query(collection(db, 'superAdmins'), limit(10))).catch(() => null),
     isSuperAdmin ? getDocs(query(collection(db, 'auditLogs'), limit(200))).catch(() => null) : Promise.resolve(null),
   ]);
 
   const remindersByStudent: Record<string, { total: number; unread: number }> = {};
-  remindersSnap?.forEach((d) => {
+  reminderDocs?.forEach((d) => {
     const r = d.data();
     const sUid = String(r.studentUid || '');
     const status = r.status === 'read' ? 'read' : 'unread';
@@ -755,7 +781,7 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
   });
 
   const reviewsMap: Record<string, TrainerReviewRecord> = {};
-  reviewsSnap?.forEach((d) => {
+  reviewDocs?.forEach((d) => {
     const r = d.data();
     reviewsMap[d.id] = {
       studentUid: String(r.studentUid || d.id),
@@ -772,8 +798,8 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
   const rows: StudentCohortRow[] = [];
 
   const USER_BATCH_SIZE = 25;
-  for (let i = 0; i < usersSnap.docs.length; i += USER_BATCH_SIZE) {
-    const batchDocs = usersSnap.docs.slice(i, i + USER_BATCH_SIZE);
+  for (let i = 0; i < userDocs.length; i += USER_BATCH_SIZE) {
+    const batchDocs = userDocs.slice(i, i + USER_BATCH_SIZE);
     await Promise.all(
       batchDocs.map(async (uDoc) => {
       const d = uDoc.data();
@@ -1081,13 +1107,13 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
   }
 
   const primaryLower = PRIMARY_ADMIN_EMAIL.toLowerCase();
-  const [usersSnap, adminsSnap, saSnap, reviewsSnap, remindersSnap, invitesSnap] = await Promise.all([
-    getDocs(query(collection(db, 'users'), limit(1000))),
-    getDocs(query(collection(db, 'admins'), limit(200))),
+  const [userDocs, adminDocs, saSnap, reviewDocs, reminderDocs, inviteDocs] = await Promise.all([
+    fetchAllCollectionDocs(collection(db, 'users'), 500),
+    fetchAllCollectionDocs(collection(db, 'admins'), 500),
     getDocs(query(collection(db, 'superAdmins'), limit(20))),
-    getDocs(query(collection(db, 'trainerReviews'), limit(1000))),
-    getDocs(query(collection(db, 'reminders'), limit(1000))),
-    getDocs(query(collection(db, 'studentInvites'), limit(1000))),
+    fetchAllCollectionDocs(collection(db, 'trainerReviews'), 500),
+    fetchAllCollectionDocs(collection(db, 'reminders'), 500),
+    fetchAllCollectionDocs(collection(db, 'studentInvites'), 500),
   ]);
 
   const childRefs: DocumentReference[] = [];
@@ -1103,7 +1129,7 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
     studentInvites: 0,
   };
 
-  const targetUserDocs = usersSnap.docs.filter(
+  const targetUserDocs = userDocs.filter(
     (d) => String(d.data().email || '').toLowerCase() !== primaryLower
   );
 
@@ -1130,7 +1156,7 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
     );
   }
 
-  adminsSnap.forEach((d) => {
+  adminDocs.forEach((d) => {
     if (String(d.data().email || '').toLowerCase() !== primaryLower) {
       summary.admins += 1;
       topLevelRefs.push(d.ref);
@@ -1144,17 +1170,17 @@ async function collectCleanSlateRefs(actor: StaffActor): Promise<{
     }
   });
 
-  reviewsSnap.forEach((d) => {
+  reviewDocs.forEach((d) => {
     summary.trainerReviews += 1;
     topLevelRefs.push(d.ref);
   });
 
-  remindersSnap.forEach((d) => {
+  reminderDocs.forEach((d) => {
     summary.reminders += 1;
     topLevelRefs.push(d.ref);
   });
 
-  invitesSnap.forEach((d) => {
+  inviteDocs.forEach((d) => {
     summary.studentInvites += 1;
     topLevelRefs.push(d.ref);
   });

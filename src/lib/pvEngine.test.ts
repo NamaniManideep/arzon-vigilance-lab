@@ -24,6 +24,7 @@ import {
   computeRemainingSeconds,
   EXAM_QUESTION_COUNT,
 } from './quizEngine.ts';
+import { paginateWithCursor } from './pagination.ts';
 
 test('SYNTHETIC_CASES has 33 unique cases spanning Weeks 1-12', () => {
   assert.equal(SYNTHETIC_CASES.length, 33);
@@ -397,4 +398,32 @@ test('computeRemainingSeconds and computeElapsedSeconds track wall-clock time ac
   assert.equal(computeElapsedSeconds(start, duration, start + 45_200), 45);
   assert.equal(computeElapsedSeconds(start, duration, start + 2_000_000), 1200);
 });
+
+test('paginateWithCursor traverses >1000 records across pages, deduplicates, and handles empty pages', async () => {
+  const dataset = Array.from({ length: 1250 }, (_, idx) => ({
+    id: `user-${String(idx).padStart(4, '0')}`,
+  }));
+
+  const all = await paginateWithCursor<{ id: string }, number>(async (cursor, pageSize) => {
+    const start = cursor ?? 0;
+    const items = dataset.slice(start, start + pageSize);
+    // Inject a duplicate boundary item on page 2 to verify deduplication
+    if (start === 500 && items.length > 0) {
+      items.unshift(dataset[499]);
+    }
+    const nextCursor = start + pageSize < dataset.length ? start + pageSize : null;
+    return { items, nextCursor };
+  }, 500);
+
+  assert.equal(all.length, 1250);
+  assert.equal(all[0].id, 'user-0000');
+  assert.equal(all[1249].id, 'user-1249');
+
+  const empty = await paginateWithCursor<{ id: string }, number>(async () => ({
+    items: [],
+    nextCursor: null,
+  }), 500);
+  assert.equal(empty.length, 0);
+});
+
 

@@ -286,7 +286,7 @@ function AppContent() {
                 : `Hi ${profile.fullName}, your Student profile (${profile.degree} · ${profile.cohort}) is saved securely. An Admin will approve your access shortly so you can begin Week 1.`}
             </p>
             <p className="text-[11px] text-[#7A8597] pt-1">
-              This Google account is locked to the <strong className="text-[#CBD5E1]">{isAdminReq ? 'Admin' : 'Student'}</strong> category. Only the Super Admin can change an account&apos;s category.
+              This account is locked to the <strong className="text-[#CBD5E1]">{isAdminReq ? 'Admin' : 'Student'}</strong> category. Only the Super Admin can change an account&apos;s category.
             </p>
           </div>
           <div className="flex items-center justify-center gap-3 pt-2">

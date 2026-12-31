@@ -9,9 +9,15 @@
 | BUG-005 | **P1** | `package.json`, `vite.config.ts`, `bun.lock` | **Fixed (`npm install`)** | Updated `esbuild` to `^0.27.0`, fixed `__dirname` in `vite.config.ts`; clean `npm install` now succeeds |
 | BUG-006 | **P2** | `LiteratureDesk.tsx`, `OpsQualityDesk.tsx`, `AssessmentHub.tsx`, `TimedQuizExam.tsx`, `IcsrWorkbench.tsx` | **Fixed** | Synced `draft`/external state; preserved `TimedQuizExam` across tab switches and page refreshes (`sessionStorage`) |
 | BUG-007 | **P2** | `LiteratureDesk.tsx`, `OpsQualityDesk.tsx` | **Fixed** | CSV exports sanitized against formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) |
-| BUG-008 | **P2** | `src/App.tsx`, `OrgAdminPortal.tsx`, `public/assets/aistudio/` | **Partially Fixed** | Added `React.lazy` route splitting & dynamic PDF import (-42% initial JS); `public/assets/aistudio/` still 30 MB |
+| BUG-008 | **P2** | `src/App.tsx`, `AuthOnboarding.tsx`, `vite.config.ts`, `public/assets/aistudio/` | **Fixed** | Lazy-loaded `MolecularWebGLStage` (`three`), pruned 6.6 MB of unused screenshots, removed duplicate `dist/src/assets` copy |
 | BUG-009 | **P2** | `src/contexts/WorkspaceContext.tsx` | **Fixed** | Gated `hydrate()` on `isApproved` to skip 6 Firestore reads for pending/rejected users |
-| BUG-010 | **P3** | `package.json`, `src/lib/pvEngine.test.ts` | **Fixed** | Removed unused `express`, `dotenv`, `@types/express`, `@google/genai`; added `npm test` (`7/7` passing) |
+| BUG-010 | **P3** | `package.json`, `src/lib/pvEngine.test.ts` | **Fixed** | Removed unused `express`, `dotenv`, `@types/express`, `@google/genai`; added `npm test` (`17/17` passing) |
+| BUG-011 | **P2** | `src/App.tsx` | **Fixed** | Fixed remaining `"This Google account..."` copy in pending/rejected approval gate to `"This account..."` |
+| BUG-012 | **P2** | `src/lib/adminOps.ts` | **Open (Scale >1,000)** | `loadCohortMonitoringData` caps queries at `limit(1000)` without cursor pagination |
+| BUG-013 | **P3** | `metadata.json`, `package.json` | **Fixed** | Removed unused `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API` from `metadata.json` |
+| BUG-014 | **P2** | `src/components/AuthOnboarding.tsx` | **Fixed** | Sticky header buttons clipped `Admin` at `390px` mobile width; tightened mobile padding/gaps and hid button arrow on `<640px` |
+| BUG-015 | **P2** | `src/components/AuthAccessModal.tsx` | **Fixed** | `items-center` on scrollable modal backdrop clipped top logo & Close button on `712px`-tall viewports; switched to `items-start` + `my-auto` |
+| BUG-016 | **P1** | Dev server / sandbox (`#proof`, `#registrations`, `favicon.ico`) | **Open (Env / Serving)** | Live browser E2E on `http://localhost:3000` logged 10 `403 (Forbidden)` errors on `/assets/aistudio/*`, `/src/assets/images/registrations/*`, and `/favicon.ico` (disk perms are `0644`) |
 
 ---
 

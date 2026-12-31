@@ -147,7 +147,7 @@ export function AuthAccessModal({ open, initialPortal, onClose }: AuthAccessModa
       onClick={() => {
         if (!isWorking) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start justify-center p-4 sm:p-6 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
