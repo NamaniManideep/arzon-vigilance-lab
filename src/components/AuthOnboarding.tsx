@@ -688,6 +688,12 @@ export function AuthOnboarding() {
     );
   }
 
+  const handleCtaPointerMove = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  };
+
   // Step 1: Proof-Backed Visual Landing with Real Three.js WebGL Molecular Scene
   return (
     <div className="min-h-screen bg-[#0B0E14] text-[#F3F6FA] flex flex-col relative overflow-x-clip">
@@ -733,28 +739,31 @@ export function AuthOnboarding() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onMouseMove={handleCtaPointerMove}
               onClick={() => setAuthModalPortal('lead')}
               disabled={signingIn}
-              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="hero-cta hero-cta-demo inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
-              Try Demo
+              <span>Try Demo</span>
             </button>
             <button
               type="button"
+              onMouseMove={handleCtaPointerMove}
               onClick={() => setAuthModalPortal('student')}
               disabled={signingIn}
-              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="hero-cta hero-cta-student inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
-              Student
-              <ArrowRight className="w-3.5 h-3.5" />
+              <span>Student</span>
+              <ArrowRight className="hero-cta-arrow w-3.5 h-3.5" />
             </button>
             <button
               type="button"
+              onMouseMove={handleCtaPointerMove}
               onClick={() => setAuthModalPortal('admin')}
               disabled={signingIn}
-              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="hero-cta hero-cta-ghost inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/60 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
-              Admin
+              <span>Admin</span>
             </button>
           </div>
         </div>
@@ -797,21 +806,52 @@ export function AuthOnboarding() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
+                    onMouseMove={handleCtaPointerMove}
                     onClick={() => setAuthModalPortal('lead')}
                     disabled={signingIn}
-                    className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-[#34D399] hover:bg-[#6EE7B7] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-[0_12px_30px_-14px_rgba(52,211,153,0.65)]"
+                    className="hero-cta hero-cta-demo group flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border border-white/25 text-[#061310] text-left cursor-pointer disabled:opacity-60"
                   >
-                    Try Free Demo
-                    <ArrowRight className="w-4 h-4" />
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className="hero-cta-icon w-9 h-9 rounded-lg bg-[#08111A]/15 flex items-center justify-center shrink-0">
+                        <Play className="w-4 h-4 fill-current" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold leading-tight whitespace-nowrap">
+                          Try Free Demo
+                        </span>
+                        <span className="block text-[11px] font-medium text-[#08111A]/75 leading-tight mt-0.5 truncate">
+                          2 free cases · No pass
+                        </span>
+                      </span>
+                    </span>
+                    <span className="hero-cta-badge w-7 h-7 rounded-lg bg-[#08111A]/12 flex items-center justify-center shrink-0">
+                      <ArrowRight className="hero-cta-arrow w-4 h-4" />
+                    </span>
                   </button>
+
                   <button
                     type="button"
+                    onMouseMove={handleCtaPointerMove}
                     onClick={() => setAuthModalPortal('student')}
                     disabled={signingIn}
-                    className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    className="hero-cta hero-cta-student group flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border border-white/30 text-[#06131D] text-left cursor-pointer disabled:opacity-60"
                   >
-                    Enter as Student
-                    <ArrowRight className="w-4 h-4" />
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className="hero-cta-icon w-9 h-9 rounded-lg bg-[#08111A]/15 flex items-center justify-center shrink-0">
+                        <GraduationCap className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold leading-tight whitespace-nowrap">
+                          Enter as Student
+                        </span>
+                        <span className="block text-[11px] font-medium text-[#08111A]/75 leading-tight mt-0.5 truncate">
+                          {SYNTHETIC_CASES.length} cases · Exam &amp; viva
+                        </span>
+                      </span>
+                    </span>
+                    <span className="hero-cta-badge w-7 h-7 rounded-lg bg-[#08111A]/12 flex items-center justify-center shrink-0">
+                      <ArrowRight className="hero-cta-arrow w-4 h-4" />
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1524,20 +1564,23 @@ export function AuthOnboarding() {
               <div className="flex flex-wrap items-center gap-3 shrink-0">
                 <button
                   type="button"
+                  onMouseMove={handleCtaPointerMove}
                   onClick={() => setAuthModalPortal('lead')}
                   disabled={signingIn}
-                  className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap shrink-0"
+                  className="hero-cta hero-cta-demo inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-bold text-[#061310] border border-white/25 rounded-xl cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
-                  Try Free Demo
+                  <Play className="hero-cta-icon w-4 h-4 fill-current" />
+                  <span>Try Free Demo</span>
                 </button>
                 <button
                   type="button"
+                  onMouseMove={handleCtaPointerMove}
                   onClick={() => setAuthModalPortal('student')}
                   disabled={signingIn}
-                  className="btn-tactile inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap shrink-0"
+                  className="hero-cta hero-cta-student inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-bold text-[#06131D] border border-white/30 rounded-xl cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
-                  {signingIn ? 'Connecting...' : 'Enter as Student'}
-                  <ArrowRight className="w-4 h-4" />
+                  <span>{signingIn ? 'Connecting...' : 'Enter as Student'}</span>
+                  <ArrowRight className="hero-cta-arrow w-4 h-4" />
                 </button>
               </div>
             </div>
