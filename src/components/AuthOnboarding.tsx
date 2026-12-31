@@ -786,16 +786,37 @@ export function AuthOnboarding() {
         {/* Asymmetric Biotech Hero — Left: 4-Step Live Workflow Panel · Right: Hero Headline & Copy */}
         <section id="live-walkthrough" className="relative border-b border-white/[0.07]">
           <div className="relative w-full max-w-[1280px] mx-auto px-6 lg:px-10 pt-10 lg:pt-14 pb-14 lg:pb-16">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-              {/* LEFT: 4-Step Animated Workflow Instrument Panel (synced with 3D WebGL stage) */}
-              <div className="lg:col-span-6 order-2 lg:order-1 flex items-stretch">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+              {/* LEFT: 4-Step Animated Workflow Instrument Panel + Primary Action Buttons */}
+              <div className="lg:col-span-6 order-2 lg:order-1 flex flex-col gap-5">
                 <HeroCasePreview
                   activeStepIndex={heroStepIndex}
                   onStepChange={setHeroStepIndex}
                 />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalPortal('lead')}
+                    disabled={signingIn}
+                    className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-[#34D399] hover:bg-[#6EE7B7] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-[0_12px_30px_-14px_rgba(52,211,153,0.65)]"
+                  >
+                    Try Free Demo
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalPortal('student')}
+                    disabled={signingIn}
+                    className="btn-tactile inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    Enter as Student
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              {/* RIGHT: Hero Headline, Value Prop, Before->After Strip & Primary Actions */}
+              {/* RIGHT: Hero Headline, Value Prop & Before->After Strip */}
               <div className="lg:col-span-6 order-1 lg:order-2 flex flex-col justify-center lg:pl-2">
                 <p className="text-xs font-medium text-[#38BDF8] mb-4">
                   Arzon Global <span aria-hidden="true" className="text-[#7A8597] mx-1.5">·</span>
@@ -815,7 +836,7 @@ export function AuthOnboarding() {
                 </p>
 
                 {/* Before -> After Outcome Strip with Visual Arrow Path */}
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 sm:gap-3 mb-7 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 sm:gap-3 mb-5 text-xs">
                   <div className="p-3.5 rounded-xl bg-[#10151E]/92 border border-white/[0.1] flex flex-col justify-center">
                     <p className="font-semibold text-[#94A3B8] mb-1">Where most start</p>
                     <p className="text-[#CBD5E1]">No real tools · No documented work · Theory only</p>
@@ -833,27 +854,6 @@ export function AuthOnboarding() {
                     <p className="font-semibold text-[#34D399] mb-1">Where Arzon takes you</p>
                     <p className="text-[#F3F6FA]">12-Week Task · 2 portfolio projects · Job-ready</p>
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 mb-6">
-                  <button
-                    type="button"
-                    onClick={() => setAuthModalPortal('lead')}
-                    disabled={signingIn}
-                    className="btn-tactile inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#34D399] hover:bg-[#6EE7B7] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-[0_12px_30px_-14px_rgba(52,211,153,0.65)]"
-                  >
-                    Try Free Demo
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAuthModalPortal('student')}
-                    disabled={signingIn}
-                    className="btn-tactile inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#08111A] text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
-                  >
-                    Enter as Student
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
                 </div>
 
                 <p className="text-xs text-[#94A3B8]">

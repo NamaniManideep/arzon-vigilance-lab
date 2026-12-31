@@ -162,7 +162,7 @@ export function HeroCasePreview({
   const railPct = ((activeIndex + 1) / PREVIEW_STEPS.length) * 100;
 
   return (
-    <div className="relative w-full h-full flex items-stretch [perspective:1100px]">
+    <div className="relative w-full [perspective:1100px]">
       {/* Subtle ambient glow tinted softly by the active step */}
       <div
         aria-hidden="true"
@@ -289,7 +289,7 @@ export function HeroCasePreview({
         {/* Active Simulated Case Stage */}
         <div
           key={current.id}
-          className="journey-stage-enter flex-1 p-5 sm:p-6 flex flex-col justify-between gap-5"
+          className="journey-stage-enter p-5 sm:p-6 flex flex-col gap-5"
         >
           <div>
             <div className="flex items-start justify-between gap-4 mb-4">
