@@ -1,6 +1,5 @@
 {
   "name": "Arzon Vigilance Lab",
   "description": "Pharmacovigilance practical training platform with simulated ICSR case processing, MedDRA/WHODrug concept coding, literature surveillance, PV operations & quality desk, and Week 12 competency assessment aligned with the Arzon Global 12-week curriculum.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "requestFramePermissions": []
 }

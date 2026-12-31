@@ -41,7 +41,7 @@ export function TimedQuizExam({
   onActiveChange?: (active: boolean) => void;
 }) {
   const { profile, firebaseUser } = useAuth();
-  const { assessment, saveAssessment } = useWorkspace();
+  const { assessment, submitTimedQuizAttempt } = useWorkspace();
 
   const [mode, setMode] = useState<ExamMode>('lobby');
   const [attemptSeed, setAttemptSeed] = useState<string>(assessment.quizAttemptSeed || '');
@@ -173,34 +173,21 @@ export function TimedQuizExam({
       setSubmitError('');
       setSaving(true);
       try {
-        let correct = 0;
-        for (const q of questions) {
-          if (answers[q.id] === q.correctIndex) correct++;
-        }
-        const total = questions.length || EXAM_QUESTION_COUNT;
-        const score = Math.round((correct / total) * 100);
         const timeSpentSec = computeElapsedSeconds(startedAtRef.current, EXAM_DURATION_SECONDS);
-        const bestScore = Math.max(score, assessment.quizBestScore ?? assessment.quizScore ?? 0);
-
-        await saveAssessment({
-          ...assessment,
-          quizAnswers: answers,
-          quizSubmitted: true,
-          quizScore: bestScore,
-          quizBestScore: bestScore,
-          quizAttempts: (assessment.quizAttempts ?? (assessment.quizSubmitted ? 1 : 0)) + 1,
-          quizAttemptSeed: attemptSeed,
-          quizTimeSpentSec: timeSpentSec,
-          quizCorrectCount: correct,
-          quizTotalQuestions: total,
-        });
+        const result = await submitTimedQuizAttempt(attemptSeed, answers, timeSpentSec);
 
         try {
           window.sessionStorage.removeItem(draftKey);
         } catch {
           // ignore
         }
-        setLastResult({ score, correct, total, timeSpentSec, timedOut });
+        setLastResult({
+          score: result.quizScore,
+          correct: result.correctCount,
+          total: result.totalQuestions,
+          timeSpentSec,
+          timedOut,
+        });
         setMode('review');
       } catch (err) {
         submittedRef.current = false;
@@ -213,7 +200,7 @@ export function TimedQuizExam({
         setSaving(false);
       }
     },
-    [answers, assessment, attemptSeed, draftKey, questions, saveAssessment]
+    [answers, attemptSeed, draftKey, submitTimedQuizAttempt]
   );
 
   // Live wall-clock countdown ticker (resistant to background tab throttling)

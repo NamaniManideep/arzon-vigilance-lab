@@ -393,15 +393,22 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(userId)
         && existing().email is string && existing().email.lower() != 'manideepnamani@gmail.com';
 
-      // Subcollection: ICSR Case Work (Leads strictly limited to 2 demo cases)
+      // Subcollection: ICSR Case Work (Leads strictly limited to 2 demo cases; grading scores locked to Cloud Functions / Admins)
       match /caseWork/{caseId} {
         allow get: if isValidId(userId) && isValidId(caseId) && (isOwner(userId) || isApprovedAdmin());
         allow list: if isOwner(userId) || isApprovedAdmin();
         allow create: if isVerified() && isValidId(userId) && isValidId(caseId)
           && (
             (isOwner(userId) && isApprovedStudent(userId)
-              && (caseId == 'PV-FINAL-EXAM' ? incoming().isFinalExam == true : incoming().isFinalExam == false)) ||
-            (isOwner(userId) && isLead(userId) && isDemoCaseId(caseId) && incoming().isFinalExam == false) ||
+              && (caseId == 'PV-FINAL-EXAM' ? incoming().isFinalExam == true : incoming().isFinalExam == false)
+              && incoming().status == 'draft'
+              && incoming().accuracyScore == 0
+              && incoming().criticalErrorCount == 0) ||
+            (isOwner(userId) && isLead(userId) && isDemoCaseId(caseId)
+              && incoming().isFinalExam == false
+              && incoming().status == 'draft'
+              && incoming().accuracyScore == 0
+              && incoming().criticalErrorCount == 0) ||
             isApprovedAdmin()
           )
           && isValidCaseWork(incoming(), userId, caseId)
@@ -415,11 +422,18 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (isOwner(userId) && isApprovedStudent(userId)
-              && !(existing().isFinalExam == true && existing().status == 'graded')
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'updatedAt'])) ||
+              && existing().status == 'draft'
+              && incoming().status == 'draft'
+              && incoming().accuracyScore == existing().accuracyScore
+              && incoming().criticalErrorCount == existing().criticalErrorCount
+              && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt'])) ||
             (isOwner(userId) && isLead(userId) && isDemoCaseId(caseId)
               && existing().isFinalExam == false
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'updatedAt'])) ||
+              && existing().status == 'draft'
+              && incoming().status == 'draft'
+              && incoming().accuracyScore == existing().accuracyScore
+              && incoming().criticalErrorCount == existing().criticalErrorCount
+              && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt'])) ||
             (isApprovedAdmin()
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accuracyScore', 'criticalErrorCount', 'payloadJson', 'updatedAt']))
           );
@@ -430,12 +444,20 @@ service cloud.firestore {
         );
       }
 
-      // Subcollection: Literature, Ops & Quality, Assessment workspace docs
+      // Subcollection: Literature, Ops & Quality, Assessment workspace docs (scores/counts locked to Cloud Functions / Admins)
       match /workspace/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isApprovedAdmin());
         allow list: if isOwner(userId) || isApprovedAdmin();
         allow create: if isVerified() && isValidId(userId) && isValidId(docId)
-          && ((isOwner(userId) && isApprovedStudent(userId)) || isApprovedAdmin())
+          && (
+            (isOwner(userId) && isApprovedStudent(userId)
+              && (!('screenedCount' in incoming()) || incoming().screenedCount == 0)
+              && (!('includedCount' in incoming()) || incoming().includedCount == 0)
+              && (!('qcCount' in incoming()) || incoming().qcCount == 0)
+              && (!('capaCount' in incoming()) || incoming().capaCount == 0)
+              && (!('quizScore' in incoming()) || incoming().quizScore == 0)) ||
+            isApprovedAdmin()
+          )
           && isValidWorkspaceDoc(incoming(), userId, docId)
           && incoming().updatedAt == request.time;
         allow update: if isVerified() && isValidId(userId) && isValidId(docId)
@@ -444,7 +466,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (isOwner(userId) && isApprovedStudent(userId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['screenedCount', 'includedCount', 'qcCount', 'capaCount', 'quizScore', 'signalLabCompleted', 'payloadJson', 'updatedAt'])) ||
+              && incoming().diff(existing()).affectedKeys().hasOnly(['signalLabCompleted', 'payloadJson', 'updatedAt'])) ||
             (isApprovedAdmin()
               && incoming().diff(existing()).affectedKeys().hasOnly(['quizScore', 'signalLabCompleted', 'payloadJson', 'updatedAt']))
           );

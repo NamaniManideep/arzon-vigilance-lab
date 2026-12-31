@@ -11,6 +11,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import { SYNTHETIC_CASES } from '../data/cases';
 import {
   INITIAL_OPS_CAPAS,
@@ -20,7 +21,7 @@ import {
   INITIAL_OPS_RECONCILIATION,
   LITERATURE_ABSTRACTS,
 } from '../data/literatureAndQuiz';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, functions, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   computeLiteraturePoints,
   computeOpsPoints,
@@ -29,7 +30,6 @@ import {
   gradeIcsrSubmission,
   MIN_PASS_ACCURACY_TO_UNLOCK,
   REQUIRED_CASES_PER_WEEK,
-  resolvePreservedCaseScore,
   safeSerializeJson,
   type WeekUnlockProgress,
 } from '../lib/pvEngine';
@@ -95,6 +95,11 @@ interface WorkspaceContextValue {
   saveLiterature: (next: LiteratureWorkspaceState) => Promise<void>;
   saveOps: (next: OpsQualityWorkspaceState) => Promise<void>;
   saveAssessment: (next: AssessmentWorkspaceState) => Promise<void>;
+  submitTimedQuizAttempt: (
+    attemptSeed: string,
+    answers: Record<string, number>,
+    timeSpentSec: number
+  ) => Promise<{ quizScore: number; quizBestScore: number; correctCount: number; totalQuestions: number; quizAttempts: number }>;
   promoteLitToCase: (
     abstractId: string,
     title: string,
@@ -406,7 +411,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           throw new Error(`Week ${spec.weekNumber} is locked. Complete the previous week first.`);
         }
       }
-      const grade = gradeIcsrSubmission(spec, payload);
       const isFinalExam = Boolean(spec.isFinalExam);
       const existing = caseWorks[caseId];
       if (isFinalExam && existing?.status === 'graded' && !isTrainer) {
@@ -414,51 +418,70 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           'Your Final Exam case is already graded and locked. Contact an administrator if a reset is required.'
         );
       }
-      const preserved = resolvePreservedCaseScore(
-        existing,
-        grade.accuracyScore,
-        grade.criticalErrors.length,
-        submitForGrade
-      );
-      const storedGrade = submitForGrade || !existing?.grade ? grade : existing.grade;
-      const serialized = safeSerializeJson({ payload, grade: storedGrade }, 59500);
-      const path = `users/${uid}/caseWork/${caseId}`;
 
-      try {
-        const ref = doc(db, 'users', uid, 'caseWork', caseId);
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          await updateDoc(ref, {
-            status: preserved.status,
-            accuracyScore: preserved.accuracyScore,
-            criticalErrorCount: preserved.criticalErrorCount,
-            payloadJson: serialized,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(ref, {
-            caseId,
-            ownerId: uid,
-            status: preserved.status,
-            isFinalExam,
-            accuracyScore: preserved.accuracyScore,
-            criticalErrorCount: preserved.criticalErrorCount,
-            payloadJson: serialized,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+      const path = `users/${uid}/caseWork/${caseId}`;
+      let finalStatus: 'draft' | 'graded' = 'draft';
+      let finalAccuracy = 0;
+      let finalCriticalCount = 0;
+      let storedGrade = existing?.grade;
+
+      if (submitForGrade || existing?.status === 'graded') {
+        try {
+          const callable = httpsCallable<
+            { caseId: string; payload: IcsrPayload; submitForGrading: boolean },
+            {
+              caseId: string;
+              status: 'draft' | 'graded';
+              accuracyScore: number;
+              criticalErrorCount: number;
+              grade: ReturnType<typeof gradeIcsrSubmission>;
+            }
+          >(functions, 'submitIcsrCase');
+          const res = await callable({ caseId, payload, submitForGrading: submitForGrade });
+          finalStatus = res.data.status;
+          finalAccuracy = res.data.accuracyScore;
+          finalCriticalCount = res.data.criticalErrorCount;
+          storedGrade = res.data.grade;
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, path);
         }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
+      } else {
+        const draftGrade = gradeIcsrSubmission(spec, payload);
+        storedGrade = existing?.grade ?? draftGrade;
+        const serialized = safeSerializeJson({ payload, grade: storedGrade }, 59500);
+        try {
+          const ref = doc(db, 'users', uid, 'caseWork', caseId);
+          const snap = await getDoc(ref);
+          if (snap.exists()) {
+            await updateDoc(ref, {
+              payloadJson: serialized,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(ref, {
+              caseId,
+              ownerId: uid,
+              status: 'draft',
+              isFinalExam,
+              accuracyScore: 0,
+              criticalErrorCount: 0,
+              payloadJson: serialized,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        }
       }
 
       const record: CaseWorkRecord = {
         caseId,
         ownerId: uid,
-        status: preserved.status,
+        status: finalStatus,
         isFinalExam,
-        accuracyScore: preserved.accuracyScore,
-        criticalErrorCount: preserved.criticalErrorCount,
+        accuracyScore: finalAccuracy,
+        criticalErrorCount: finalCriticalCount,
         payload,
         grade: storedGrade,
         updatedAt: new Date().toISOString(),
@@ -467,9 +490,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       touchActivity();
       showSaved(
         submitForGrade
-          ? preserved.accuracyScore > grade.accuracyScore
-            ? `Attempt ${grade.accuracyScore}% · Best ${preserved.accuracyScore}% kept`
-            : `Graded (${grade.accuracyScore}%)`
+          ? storedGrade && finalAccuracy > storedGrade.accuracyScore
+            ? `Attempt ${storedGrade.accuracyScore}% · Best ${finalAccuracy}% kept`
+            : `Graded (${finalAccuracy}%)`
           : 'Draft saved'
       );
       return record;
@@ -486,29 +509,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (failedDocs.literature) {
         throw new Error('Your Literature Desk data failed to load. Please retry loading before saving.');
       }
-      const screenedCount = Object.values(next.screenings).filter((s) => s.decision !== 'unscreened').length;
-      const includedCount = Object.values(next.screenings).filter((s) => s.decision === 'include' || s.decision === 'escalate').length;
-      const serialized = safeSerializeJson(next, 59500);
+      safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/literature`;
       try {
-        const ref = doc(db, 'users', uid, 'workspace', 'literature');
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          await updateDoc(ref, {
-            screenedCount,
-            includedCount,
-            payloadJson: serialized,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(ref, {
-            ownerId: uid,
-            screenedCount,
-            includedCount,
-            payloadJson: serialized,
-            updatedAt: serverTimestamp(),
-          });
-        }
+        const callable = httpsCallable<{ docId: 'literature'; payload: LiteratureWorkspaceState }, unknown>(
+          functions,
+          'syncWorkspaceProgress'
+        );
+        await callable({ docId: 'literature', payload: next });
         setLiterature(next);
         touchActivity();
         showSaved('Literature saved');
@@ -528,27 +536,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (failedDocs.ops) {
         throw new Error('Your Operations Desk data failed to load. Please retry loading before saving.');
       }
-      const serialized = safeSerializeJson(next, 59500);
+      safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/ops`;
       try {
-        const ref = doc(db, 'users', uid, 'workspace', 'ops');
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          await updateDoc(ref, {
-            qcCount: next.qcErrors.length,
-            capaCount: next.capas.length,
-            payloadJson: serialized,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await setDoc(ref, {
-            ownerId: uid,
-            qcCount: next.qcErrors.length,
-            capaCount: next.capas.length,
-            payloadJson: serialized,
-            updatedAt: serverTimestamp(),
-          });
-        }
+        const callable = httpsCallable<{ docId: 'ops'; payload: OpsQualityWorkspaceState }, unknown>(
+          functions,
+          'syncWorkspaceProgress'
+        );
+        await callable({ docId: 'ops', payload: next });
         setOps(next);
         touchActivity();
         showSaved('Operations desk saved');
@@ -572,7 +567,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const snap = await getDoc(ref);
         if (snap.exists()) {
           await updateDoc(ref, {
-            quizScore: Math.min(100, Math.max(0, Math.round(next.quizScore))),
             signalLabCompleted: Boolean(next.signalLabCompleted),
             payloadJson: serialized,
             updatedAt: serverTimestamp(),
@@ -580,7 +574,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         } else {
           await setDoc(ref, {
             ownerId: uid,
-            quizScore: Math.min(100, Math.max(0, Math.round(next.quizScore))),
+            quizScore: 0,
             signalLabCompleted: Boolean(next.signalLabCompleted),
             payloadJson: serialized,
             updatedAt: serverTimestamp(),
@@ -591,6 +585,43 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         showSaved('Assessment saved');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    },
+    [uid, failedDocs.assessment, showSaved, touchActivity]
+  );
+
+  const submitTimedQuizAttempt = useCallback(
+    async (attemptSeed: string, answers: Record<string, number>, timeSpentSec: number) => {
+      if (!uid) throw new Error('Not authenticated');
+      if (failedDocs.assessment) {
+        throw new Error('Your Assessment data failed to load. Please retry loading before saving.');
+      }
+      const path = `users/${uid}/workspace/assessment`;
+      const callable = httpsCallable<
+        { attemptSeed: string; answers: Record<string, number>; timeSpentSec: number },
+        { quizScore: number; quizBestScore: number; correctCount: number; totalQuestions: number; quizAttempts: number }
+      >(functions, 'submitTimedQuiz');
+      try {
+        const res = await callable({ attemptSeed, answers, timeSpentSec });
+        const data = res.data;
+        setAssessment((prev) => ({
+          ...prev,
+          quizAnswers: answers,
+          quizSubmitted: true,
+          quizScore: data.quizBestScore,
+          quizBestScore: data.quizBestScore,
+          quizAttempts: data.quizAttempts,
+          quizAttemptSeed: attemptSeed,
+          quizTimeSpentSec: timeSpentSec,
+          quizCorrectCount: data.correctCount,
+          quizTotalQuestions: data.totalQuestions,
+        }));
+        touchActivity();
+        showSaved(`Quiz graded (${data.quizScore}%)`);
+        return data;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+        throw err;
       }
     },
     [uid, failedDocs.assessment, showSaved, touchActivity]
@@ -830,6 +861,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         saveLiterature,
         saveOps,
         saveAssessment,
+        submitTimedQuizAttempt,
         promoteLitToCase,
         unlockedWeek,
         weekProgress,
