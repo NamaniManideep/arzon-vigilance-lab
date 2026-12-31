@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Copy,
   FileDown,
+  FileSpreadsheet,
   GraduationCap,
   History,
   KeyRound,
@@ -30,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { SheetsTrackerDashboard } from './SheetsTrackerDashboard';
 import {
   approveUserProfile,
   assignSuperAdminSeat,
@@ -67,9 +69,10 @@ import {
   type UserProfile,
 } from '../types/pv';
 
-type AdminTab = 'approvals' | 'leads' | 'passes' | 'students' | 'team' | 'audit';
+type AdminTab = 'approvals' | 'logins' | 'leads' | 'passes' | 'students' | 'sheets' | 'team' | 'audit';
 type RosterFilter = 'all' | 'inactive' | 'recommended' | 'completed';
 type LeadFilter = 'all' | 'complete' | 'in_progress' | 'not_started';
+type LoginFilter = 'all' | 'pending' | 'today' | 'lead' | 'student' | 'admin';
 
 export function OrgAdminPortal() {
   const { firebaseUser, profile, isOrgAdmin, isSuperAdmin } = useAuth();
@@ -124,6 +127,8 @@ export function OrgAdminPortal() {
   // Leads (Free Demo) category & conversion modal state
   const [leadSearch, setLeadSearch] = useState('');
   const [leadFilter, setLeadFilter] = useState<LeadFilter>('all');
+  const [loginSearch, setLoginSearch] = useState('');
+  const [loginFilter, setLoginFilter] = useState<LoginFilter>('all');
   const [convertTarget, setConvertTarget] = useState<StudentCohortRow | null>(null);
   const [convertCohort, setConvertCohort] = useState('Hyderabad Cohort 2026');
   const [leadNoteTarget, setLeadNoteTarget] = useState<StudentCohortRow | null>(null);
@@ -202,9 +207,7 @@ export function OrgAdminPortal() {
         const firstStudent = data.rows.find((r) => r.profile.role === 'student') || data.rows[0];
         setSelectedUid(firstStudent.profile.uid);
       }
-      if (data.rows.some((r) => r.isInactive) && !alertDismissedRef.current) {
-        setAlertPopupOpen(true);
-      }
+      // Keep inactivity alerts non-blocking (accessible via the header button & KPI card)
       // Surface Approvals Queue first once on initial load if there are pending requests
       if (!hasAutoSwitchedTabRef.current) {
         hasAutoSwitchedTabRef.current = true;
@@ -297,6 +300,34 @@ export function OrgAdminPortal() {
       return bReq - aReq;
     });
   }, [leadRows, leadSearch, leadFilter]);
+
+  const allLoginsSorted = useMemo(() => {
+    const q = loginSearch.trim().toLowerCase();
+    return [...rows]
+      .sort((a, b) => {
+        const at = a.lastActiveIso ? new Date(a.lastActiveIso).getTime() : 0;
+        const bt = b.lastActiveIso ? new Date(b.lastActiveIso).getTime() : 0;
+        return bt - at;
+      })
+      .filter((r) => {
+        const isPending = r.profile.approvalStatus === 'pending';
+        if (loginFilter === 'pending' && !isPending) return false;
+        if (loginFilter === 'today' && r.daysInactive !== 0) return false;
+        if (loginFilter === 'lead' && r.profile.role !== 'lead') return false;
+        if (loginFilter === 'student' && r.profile.role !== 'student') return false;
+        if (loginFilter === 'admin' && r.profile.role !== 'admin') return false;
+        if (!q) return true;
+        return (
+          r.profile.fullName.toLowerCase().includes(q) ||
+          r.profile.email.toLowerCase().includes(q) ||
+          (r.profile.mobileNumber || '').toLowerCase().includes(q) ||
+          (r.profile.collegeName || '').toLowerCase().includes(q) ||
+          (r.profile.city || '').toLowerCase().includes(q) ||
+          r.profile.cohort.toLowerCase().includes(q) ||
+          r.stuckLabel.toLowerCase().includes(q)
+        );
+      });
+  }, [rows, loginSearch, loginFilter]);
 
   const demoCompleteLeadsCount = useMemo(
     () => leadRows.filter((r) => r.demoCompletedCount >= DEMO_CASE_IDS.length).length,
@@ -736,10 +767,25 @@ export function OrgAdminPortal() {
           <h1 className="text-2xl font-semibold text-[#F3F6FA]">Unified Admin &amp; Trainer Portal</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('approvals')}
+            className={`btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap border ${
+              totalPendingCount > 0
+                ? 'text-[#08111A] bg-[#FBBF24] border-[#FBBF24] hover:bg-[#FCD34D]'
+                : 'text-[#CBD5E1] bg-[#0F1114] border-[#2A303B] hover:border-[#38BDF8]/50'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            {totalPendingCount > 0 ? `Approve Pending (${totalPendingCount})` : 'Approvals'}
+          </button>
           {inactiveRows.length > 0 && (
             <button
               type="button"
-              onClick={() => setAlertPopupOpen(true)}
+              onClick={() => {
+                setFilter('inactive');
+                setTab('students');
+              }}
               className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#FB7185] bg-[#FB7185]/12 border border-[#FB7185]/40 rounded-lg hover:bg-[#FB7185]/20 cursor-pointer whitespace-nowrap"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
@@ -757,6 +803,14 @@ export function OrgAdminPortal() {
           >
             <FileDown className="w-3.5 h-3.5" />
             Non-Pharma Guide (PDF)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('sheets')}
+            className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/35 rounded-lg hover:bg-[#34D399]/20 cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Sheets Tracker
           </button>
           <button
             type="button"
@@ -782,51 +836,77 @@ export function OrgAdminPortal() {
         </div>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
-        <div className="p-4">
+      {/* KPI Strip (Direct 1-Tap Navigation) */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-[#2A303B]">
+        <button
+          type="button"
+          onClick={() => setTab('approvals')}
+          className="p-4 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+        >
           <p className="text-xs text-[#A3ADBC]">Pending Approvals</p>
           <p className={`font-mono text-2xl font-semibold tabular-nums mt-0.5 ${totalPendingCount > 0 ? 'text-[#FBBF24]' : 'text-[#34D399]'}`}>
             {totalPendingCount}
           </p>
-        </div>
-        <div className="p-4">
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('leads')}
+          className="p-4 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+        >
           <p className="text-xs text-[#A3ADBC]">Demo Leads</p>
           <p className="font-mono text-2xl font-semibold text-[#34D399] tabular-nums mt-0.5">
             {leadRows.length}
           </p>
-        </div>
-        <div className="p-4">
+        </button>
+        <button
+          type="button"
+          onClick={() => { setFilter('all'); setTab('students'); }}
+          className="p-4 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+        >
           <p className="text-xs text-[#A3ADBC]">Approved Students</p>
           <p className="font-mono text-2xl font-semibold text-[#F3F6FA] tabular-nums mt-0.5">{studentRows.length}</p>
-        </div>
-        <div className="p-4">
+        </button>
+        <button
+          type="button"
+          onClick={() => { setFilter('inactive'); setTab('students'); }}
+          className="p-4 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+        >
           <p className="text-xs text-[#A3ADBC]">Inactive ≥ {INACTIVITY_THRESHOLD_DAYS}d</p>
           <p className={`font-mono text-2xl font-semibold tabular-nums mt-0.5 ${inactiveRows.length > 0 ? 'text-[#FB7185]' : 'text-[#34D399]'}`}>
             {inactiveRows.length}
           </p>
-        </div>
-        <div className="p-4">
+        </button>
+        <button
+          type="button"
+          onClick={() => { setFilter('completed'); setTab('students'); }}
+          className="p-4 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+        >
           <p className="text-xs text-[#A3ADBC]">Completed</p>
           <p className="font-mono text-2xl font-semibold text-[#34D399] tabular-nums mt-0.5">{completedCount}</p>
-        </div>
-        <div className="p-4">
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('team')}
+          className="p-4 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+        >
           <p className="text-xs text-[#A3ADBC]">Super Admin Seats</p>
           <p className="font-mono text-2xl font-semibold text-[#38BDF8] tabular-nums mt-0.5">
             {effectiveSuperAdminCount} / {MAX_SUPER_ADMINS}
           </p>
-        </div>
+        </button>
       </div>
 
-      {/* Unified Tabs — Leads / Students / Admins Categories */}
+      {/* Unified Tabs — Approvals / All Logins / Leads / Students / Sheets / Admins */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5 bg-[#16191F] border border-[#2A303B] p-1.5 rounded-xl w-fit">
           {(
             [
               { id: 'approvals', label: `Approvals (${totalPendingCount})`, icon: UserCheck },
+              { id: 'logins', label: `All Logins (${rows.length})`, icon: History },
               { id: 'leads', label: `Leads (${leadRows.length})`, icon: Sparkles },
               { id: 'passes', label: `Access Passes (${activeInvitesCount})`, icon: KeyRound },
               { id: 'students', label: `Students (${studentRows.length})`, icon: ClipboardCheck },
+              { id: 'sheets', label: 'Sheets Tracker', icon: FileSpreadsheet },
               { id: 'team', label: 'Admins', icon: UserCog },
               ...(isSuperAdmin ? ([{ id: 'audit', label: `Audit Log (${auditLogs.length})`, icon: History }] as const) : []),
             ] as const
@@ -942,8 +1022,7 @@ export function OrgAdminPortal() {
             )}
           </div>
 
-          {/* Pending Admins (Super Admin Only!) */}
-          {isSuperAdmin && (
+          {isSuperAdmin ? (
             <div className="bg-[#16191F] border border-[#38BDF8]/30 rounded-xl overflow-hidden">
               <div className="p-4 border-b border-white/[0.08]">
                 <h2 className="text-sm font-semibold text-[#F3F6FA]">Pending Admin / Trainer Requests ({pendingAdmins.length})</h2>
@@ -986,8 +1065,219 @@ export function OrgAdminPortal() {
                 </div>
               )}
             </div>
+          ) : (
+            <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-4 flex items-center gap-3 text-xs text-[#A3ADBC]">
+              <Shield className="w-4 h-4 text-[#38BDF8] shrink-0" />
+              <span>
+                You can approve or decline <strong className="text-[#F3F6FA]">Student</strong> signups and Demo upgrades above. New <strong className="text-[#F3F6FA]">Admin / Trainer</strong> accounts can only be approved by a <strong className="text-[#38BDF8]">Super Admin</strong>.
+              </span>
+            </div>
           )}
         </div>
+      ) : tab === 'logins' ? (
+        <div className="space-y-4">
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-3.5 h-3.5 text-[#7A8597] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={loginSearch}
+                onChange={(e) => setLoginSearch(e.target.value)}
+                placeholder="Search any login by name, email, mobile, cohort, or status..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#7A8597] focus:border-[#38BDF8] focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${rows.length})` },
+                  { id: 'pending', label: `Pending (${rows.filter((r) => r.profile.approvalStatus === 'pending').length})` },
+                  { id: 'today', label: `Active Today (${rows.filter((r) => r.daysInactive === 0).length})` },
+                  { id: 'lead', label: 'Leads' },
+                  { id: 'student', label: 'Students' },
+                  { id: 'admin', label: 'Admins' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setLoginFilter(f.id)}
+                  className={`btn-tactile px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+                    loginFilter === f.id
+                      ? 'bg-[#38BDF8] text-[#08111A]'
+                      : 'text-[#A3ADBC] bg-[#0F1114] border border-[#2A303B] hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-hidden overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#12151A] border-b border-white/[0.08] text-[#7A8597]">
+                <tr>
+                  <th className="py-2.5 px-4 font-semibold">User</th>
+                  <th className="py-2.5 px-3 font-semibold">Category &amp; Status</th>
+                  <th className="py-2.5 px-3 font-semibold">Progress</th>
+                  <th className="py-2.5 px-3 font-semibold">Last Active</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">Quick Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {allLoginsSorted.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-[#7A8597]">
+                      No logins match this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  allLoginsSorted.map((r) => {
+                    const isPending = r.profile.approvalStatus === 'pending';
+                    const isPendingAdminReq = isPending && r.profile.requestedRole === 'admin';
+                    return (
+                      <tr key={r.profile.uid} className="hover:bg-[#1E232B]/50">
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-[#F3F6FA]">{r.profile.fullName}</p>
+                          <p className="text-[11px] text-[#A3ADBC]">{r.profile.email}</p>
+                          {r.profile.mobileNumber && (
+                            <p className="text-[11px] text-[#7A8597] tabular-nums">{r.profile.mobileNumber}</p>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                              isPending
+                                ? 'bg-[#F59E0B]/15 text-[#FDE68A] border border-[#FBBF24]/35'
+                                : r.profile.role === 'admin'
+                                ? 'bg-[#38BDF8]/12 text-[#7DD3FC]'
+                                : r.profile.role === 'lead'
+                                ? 'bg-[#34D399]/12 text-[#6EE7B7]'
+                                : 'bg-white/[0.06] text-[#F3F6FA]'
+                            }`}
+                          >
+                            {isPendingAdminReq
+                              ? 'Pending Admin'
+                              : isPending
+                              ? r.profile.role === 'lead'
+                                ? 'Upgrade Pending'
+                                : 'Pending Student'
+                              : r.profile.role === 'admin'
+                              ? 'Admin'
+                              : r.profile.role === 'lead'
+                              ? 'Demo Lead'
+                              : r.profile.approvalStatus === 'rejected'
+                              ? 'Rejected'
+                              : 'Student'}
+                          </span>
+                          <p className="text-[11px] text-[#7A8597] mt-0.5">{r.profile.cohort || '—'}</p>
+                        </td>
+                        <td className="py-3 px-3 text-[#CBD5E1] tabular-nums">
+                          {r.profile.role === 'lead' ? (
+                            <span>Demo {r.demoCompletedCount}/{DEMO_CASE_IDS.length}</span>
+                          ) : r.profile.role === 'admin' ? (
+                            <span className="text-[#7A8597]">Staff account</span>
+                          ) : (
+                            <span>{r.completionPct}% · {r.passedCount} passed</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap tabular-nums">
+                          <span className={r.daysInactive === 0 ? 'text-[#34D399] font-medium' : r.isInactive ? 'text-[#FB7185] font-medium' : 'text-[#CBD5E1]'}>
+                            {r.daysInactive === 0 ? 'Today' : `${r.daysInactive}d ago`}
+                          </span>
+                          {r.lastActiveIso && (
+                            <p className="text-[10px] text-[#7A8597] font-mono">
+                              {r.lastActiveIso.replace('T', ' ').slice(0, 16)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          {isPendingAdminReq ? (
+                            isSuperAdmin ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleReject(r.profile)}
+                                  className="btn-tactile px-2.5 py-1 text-[11px] text-[#FB7185] bg-[#0F1114] border border-[#FB7185]/30 rounded-lg cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleApprove(r.profile, 'admin')}
+                                  className="btn-tactile px-2.5 py-1 text-[11px] font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg cursor-pointer"
+                                >
+                                  Approve Admin
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#7A8597]">Super Admin only</span>
+                            )
+                          ) : isPending ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleReject(r.profile)}
+                                className="btn-tactile px-2.5 py-1 text-[11px] text-[#FB7185] bg-[#0F1114] border border-[#FB7185]/30 rounded-lg cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleApprove(r.profile, 'student')}
+                                className="btn-tactile px-2.5 py-1 text-[11px] font-semibold text-[#08111A] bg-[#34D399] rounded-lg cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                            </div>
+                          ) : r.profile.role === 'lead' ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setConvertTarget(r);
+                                setConvertCohort(r.profile.cohort || 'Hyderabad Cohort 2026');
+                              }}
+                              className="btn-tactile px-2.5 py-1 text-[11px] font-semibold text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/35 rounded-lg cursor-pointer"
+                            >
+                              Convert to Student
+                            </button>
+                          ) : r.profile.role === 'student' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedUid(r.profile.uid);
+                                setFilter('all');
+                                setTab('students');
+                              }}
+                              className="btn-tactile px-2.5 py-1 text-[11px] text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer"
+                            >
+                              Inspect
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-[#7A8597]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === 'sheets' ? (
+        <SheetsTrackerDashboard
+          studentRows={studentRows}
+          leadRows={leadRows}
+          pendingStudents={pendingStudents}
+          pendingAdmins={pendingAdmins}
+          onToast={showToast}
+        />
       ) : tab === 'leads' ? (
         <div className="space-y-4">
           <div className="bg-[#16191F] border border-[#34D399]/30 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">

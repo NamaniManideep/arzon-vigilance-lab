@@ -269,21 +269,34 @@ export async function approveUserProfile(
     if (!actor.isSuperAdmin) {
       throw new Error('Only Super Admins can approve new Admin accounts.');
     }
-    await setDoc(doc(db, 'admins', target.uid), {
-      uid: target.uid,
-      email: target.email.slice(0, 160),
-      fullName: target.fullName.slice(0, 120),
-      assignedBy: actor.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await updateDoc(doc(db, 'users', target.uid), {
+    const adminRef = doc(db, 'admins', target.uid);
+    const adminSnap = await getDoc(adminRef);
+    const batch = writeBatch(db);
+    if (adminSnap.exists()) {
+      batch.update(adminRef, {
+        email: target.email.slice(0, 160),
+        fullName: target.fullName.slice(0, 120),
+        assignedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(adminRef, {
+        uid: target.uid,
+        email: target.email.slice(0, 160),
+        fullName: target.fullName.slice(0, 120),
+        assignedBy: actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(db, 'users', target.uid), {
       role: 'admin',
       requestedRole: 'admin',
       approvalStatus: 'approved',
       approvedBy: actor.uid,
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
     await logAuditEvent(actor, 'APPROVE_ADMIN', `Approved Admin/Trainer profile for ${target.email}.`, {
       uid: target.uid,
       name: target.fullName,
