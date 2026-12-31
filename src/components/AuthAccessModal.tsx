@@ -194,17 +194,17 @@ export function AuthAccessModal({ open, initialPortal, onClose }: AuthAccessModa
             {mode === 'reset'
               ? 'Enter your account email and we will send a secure password reset link.'
               : isLeadPortal
-              ? 'Preview the real ICSR Workbench with 2 Week 1 safety cases — no access pass or payment needed. Remaining cases and projects unlock once you enroll.'
+              ? 'Preview the real ICSR Workbench with 2 Week 1 safety cases — no payment needed. Remaining cases and projects unlock once you enroll.'
               : 'Each account is locked to its chosen category once created (Admins can upgrade Leads to Students).'}
           </p>
           {mode !== 'reset' && !isAdminPortal && !isLeadPortal && (
             <p className="text-[11px] text-[#7DD3FC] bg-[#38BDF8]/10 border border-[#38BDF8]/25 rounded-lg px-3 py-2 leading-relaxed">
-              Invite-only enrollment: new students need a one-time personal access pass (<span className="font-mono">ARZ-XXXX-XXXX</span>) from their Arzon Global coordinator plus Admin approval.
+              Sign in first, then fill in your details. You&apos;ll be redirected to WhatsApp (+91 91212 83638) to remind an Admin — once approved in one click, you get instant full access.
             </p>
           )}
           {mode !== 'reset' && isLeadPortal && (
             <p className="text-[11px] text-[#A7F3D0] bg-[#10B981]/10 border border-[#34D399]/30 rounded-lg px-3 py-2 leading-relaxed">
-              Instant access to 2 foundational Week 1 case studies. No access pass required — all demo work carries over if you enroll later.
+              Instant access to 2 foundational Week 1 case studies. All demo work carries over if you enroll later.
             </p>
           )}
         </div>

@@ -1386,7 +1386,7 @@ export function IcsrWorkbench({
                         <p className="text-[#A7F3D0] leading-relaxed">
                           <strong>Demo Progress: {demoCompletedCount}/{demoTotalCount} cases graded.</strong>{' '}
                           {isDemoComplete
-                            ? 'You completed both free demo cases! Click Unlock Full Program to request your Student upgrade right inside the lab (with or without an access pass) and unlock all 31 remaining cases and Projects 1–2.'
+                            ? 'You completed both free demo cases! Click Unlock Full Program to request your Student upgrade right inside the lab and unlock all 31 remaining cases and Projects 1–2.'
                             : 'Complete the second free demo case to finish your preview. All demo grades carry straight into Week 1 once you enroll.'}
                         </p>
                         {!isDemoComplete && nextCaseId !== activeCase.id ? (

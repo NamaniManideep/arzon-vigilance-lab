@@ -8,12 +8,19 @@ import { QUIZ_QUESTION_BANK } from '../../src/data/quizBank';
 import {
   computeLiteraturePoints,
   computeOpsPoints,
+  computeWeekUnlockStatus,
   gradeIcsrSubmission,
+  MIN_PASS_ACCURACY_TO_UNLOCK,
   resolvePreservedCaseScore,
   safeSerializeJson,
 } from '../../src/lib/pvEngine';
 import { buildShuffledExam, EXAM_QUESTION_COUNT } from '../../src/lib/quizEngine';
-import { DEMO_CASE_IDS, type IcsrPayload } from '../../src/types/pv';
+import {
+  DEMO_CASE_IDS,
+  type CaseWorkRecord,
+  type IcsrPayload,
+  type UserProgressSummary,
+} from '../../src/types/pv';
 
 initializeApp();
 const db = getFirestore(firebaseConfig.firestoreDatabaseId);
@@ -32,11 +39,160 @@ async function requireVerifiedUser(auth: { uid: string; token: Record<string, un
   const user = userSnap.data() || {};
   const role = String(user.role || 'student');
   const approvalStatus = String(user.approvalStatus || 'pending');
-  return { uid: auth.uid, role, approvalStatus };
+  const unlockedWeekOverride =
+    typeof user.unlockedWeekOverride === 'number' ? user.unlockedWeekOverride : undefined;
+  return { uid: auth.uid, role, approvalStatus, unlockedWeekOverride };
+}
+
+async function refreshUserProgressSummary(uid: string, unlockedWeekOverride?: number): Promise<void> {
+  const [cwSnap, asmSnap, litSnap, opsSnap] = await Promise.all([
+    db.collection(`users/${uid}/caseWork`).limit(60).get(),
+    db.doc(`users/${uid}/workspace/assessment`).get(),
+    db.doc(`users/${uid}/workspace/literature`).get(),
+    db.doc(`users/${uid}/workspace/ops`).get(),
+  ]);
+
+  const cwMap: Record<string, CaseWorkRecord> = {};
+  let gradedCount = 0;
+  let passedCount = 0;
+  let finalExamScore: number | null = null;
+  let finalExamCrit: number | null = null;
+  let demoCompletedCount = 0;
+  let demoScoreSum = 0;
+
+  cwSnap.forEach((c) => {
+    const cd = c.data();
+    const status = (cd.status || 'draft') as CaseWorkRecord['status'];
+    const acc = Number(cd.accuracyScore || 0);
+    const crit = Number(cd.criticalErrorCount || 0);
+    cwMap[c.id] = {
+      caseId: c.id,
+      ownerId: uid,
+      status,
+      isFinalExam: Boolean(cd.isFinalExam),
+      accuracyScore: acc,
+      criticalErrorCount: crit,
+      payload: {} as CaseWorkRecord['payload'],
+    };
+    if (c.id === 'PV-FINAL-EXAM' && status === 'graded') {
+      finalExamScore = acc;
+      finalExamCrit = crit;
+    } else if (c.id !== 'PV-FINAL-EXAM' && status === 'graded') {
+      gradedCount += 1;
+      if (acc >= MIN_PASS_ACCURACY_TO_UNLOCK) passedCount += 1;
+    }
+    if ((DEMO_CASE_IDS as readonly string[]).includes(c.id) && status === 'graded') {
+      demoCompletedCount += 1;
+      demoScoreSum += acc;
+    }
+  });
+
+  const demoAvgScore = demoCompletedCount > 0 ? Math.round(demoScoreSum / demoCompletedCount) : null;
+  const { unlockedWeek, weekProgress } = computeWeekUnlockStatus(
+    cwMap,
+    SYNTHETIC_CASES,
+    false,
+    unlockedWeekOverride
+  );
+  const activeWeekInfo = weekProgress[unlockedWeek];
+
+  const gradedPracticeList = Object.values(cwMap).filter(
+    (cw) => !cw.isFinalExam && cw.status === 'graded'
+  );
+  const avgPractice =
+    gradedPracticeList.length > 0
+      ? gradedPracticeList.reduce((acc, c) => acc + c.accuracyScore, 0) / gradedPracticeList.length
+      : 0;
+  const coverageBonus = Math.min(1, gradedPracticeList.length / 3);
+  const icsrRaw =
+    finalExamScore !== null ? avgPractice * 0.5 + finalExamScore * 0.5 : avgPractice * coverageBonus;
+  const icsrPts = Math.min(35, Math.round((icsrRaw / 100) * 35));
+
+  const quizScore = asmSnap.exists ? Number(asmSnap.data()?.quizScore || 0) : null;
+  let quizSubmitted = false;
+  let vivaSelfChecked = 0;
+  if (asmSnap.exists) {
+    try {
+      const parsedAsm = JSON.parse(String(asmSnap.data()?.payloadJson || '{}'));
+      quizSubmitted = Boolean(parsedAsm.quizSubmitted);
+      if (parsedAsm.vivaSelfChecks && typeof parsedAsm.vivaSelfChecks === 'object') {
+        vivaSelfChecked = Object.values(parsedAsm.vivaSelfChecks).filter(Boolean).length;
+      }
+    } catch {
+      quizSubmitted = false;
+    }
+  }
+
+  const screenedCount = litSnap.exists ? Number(litSnap.data()?.screenedCount || 0) : 0;
+  let litPts = Math.min(
+    15,
+    Math.round((screenedCount / Math.max(1, LITERATURE_ABSTRACTS.length)) * 0.4 * 15)
+  );
+  if (litSnap.exists) {
+    try {
+      const litPayload = JSON.parse(String(litSnap.data()?.payloadJson || '{}')) as {
+        screenings?: Record<string, { abstractId?: string; decision?: string }>;
+      };
+      if (litPayload?.screenings) {
+        litPts = computeLiteraturePoints(litPayload.screenings, LITERATURE_ABSTRACTS);
+      }
+    } catch {
+      // keep fallback litPts
+    }
+  }
+
+  const opsCapaCount = opsSnap.exists ? Number(opsSnap.data()?.capaCount || 0) : 0;
+  const opsQcCount = opsSnap.exists ? Number(opsSnap.data()?.qcCount || 0) : 0;
+  let opsPts = opsSnap.exists
+    ? Math.min(20, Math.round((Math.min(1, opsCapaCount / 2) * 0.25 + (opsQcCount > 0 ? 0.25 : 0)) * 20))
+    : 0;
+  if (opsSnap.exists) {
+    try {
+      const opsPayload = JSON.parse(String(opsSnap.data()?.payloadJson || '{}')) as {
+        reconciliation?: Array<{ reconciled?: boolean }>;
+        qcErrors?: Array<{ status?: string }>;
+        capas?: Array<unknown>;
+        handoverNotes?: string;
+      };
+      if (opsPayload) {
+        opsPts = computeOpsPoints(opsPayload);
+      }
+    } catch {
+      // keep fallback opsPts
+    }
+  }
+
+  const progressSummary: UserProgressSummary = {
+    caseCount: cwSnap.size,
+    gradedCount,
+    passedCount,
+    unlockedWeek,
+    week6Satisfied: Boolean(weekProgress[6]?.satisfied),
+    activeWeekGraded: activeWeekInfo?.graded ?? 0,
+    activeWeekPassed: activeWeekInfo?.passed ?? 0,
+    activeWeekRequired: activeWeekInfo?.required ?? 2,
+    activeWeekSatisfied: Boolean(activeWeekInfo?.satisfied),
+    icsrPts,
+    finalExamScore,
+    finalExamCrit,
+    demoCompletedCount,
+    demoAvgScore,
+    quizScore,
+    quizSubmitted,
+    vivaSelfChecked,
+    screenedCount,
+    litPts,
+    opsCapaCount,
+    opsQcCount,
+    opsPts,
+    updatedAtIso: new Date().toISOString(),
+  };
+
+  await db.doc(`users/${uid}`).set({ progressSummary }, { merge: true });
 }
 
 export const submitIcsrCase = onCall(async (request) => {
-  const { uid, role, approvalStatus } = await requireVerifiedUser(request.auth);
+  const { uid, role, approvalStatus, unlockedWeekOverride } = await requireVerifiedUser(request.auth);
   const { caseId, payload, submitForGrading } = (request.data || {}) as {
     caseId?: string;
     payload?: IcsrPayload;
@@ -103,6 +259,7 @@ export const submitIcsrCase = onCall(async (request) => {
   }
 
   await ref.set(writeData, { merge: true });
+  await refreshUserProgressSummary(uid, unlockedWeekOverride);
   return {
     caseId,
     status: preserved.status,
@@ -113,7 +270,7 @@ export const submitIcsrCase = onCall(async (request) => {
 });
 
 export const submitTimedQuiz = onCall(async (request) => {
-  const { uid, role, approvalStatus } = await requireVerifiedUser(request.auth);
+  const { uid, role, approvalStatus, unlockedWeekOverride } = await requireVerifiedUser(request.auth);
   if (!(role === 'student' && approvalStatus === 'approved') && role !== 'admin' && role !== 'trainer') {
     throw new HttpsError('permission-denied', 'Approved student account required.');
   }
@@ -185,12 +342,13 @@ export const submitTimedQuiz = onCall(async (request) => {
     },
     { merge: true }
   );
+  await refreshUserProgressSummary(uid, unlockedWeekOverride);
 
   return { quizScore, quizBestScore, correctCount, totalQuestions, quizAttempts };
 });
 
 export const syncWorkspaceProgress = onCall(async (request) => {
-  const { uid, role, approvalStatus } = await requireVerifiedUser(request.auth);
+  const { uid, role, approvalStatus, unlockedWeekOverride } = await requireVerifiedUser(request.auth);
   if (!(role === 'student' && approvalStatus === 'approved') && role !== 'admin' && role !== 'trainer') {
     throw new HttpsError('permission-denied', 'Approved student account required.');
   }
@@ -227,6 +385,7 @@ export const syncWorkspaceProgress = onCall(async (request) => {
       },
       { merge: true }
     );
+    await refreshUserProgressSummary(uid, unlockedWeekOverride);
     return { screenedCount, includedCount, litPoints };
   }
 
@@ -250,5 +409,6 @@ export const syncWorkspaceProgress = onCall(async (request) => {
     },
     { merge: true }
   );
+  await refreshUserProgressSummary(uid, unlockedWeekOverride);
   return { qcCount: qcErrors.length, capaCount: capas.length, opsPoints };
 });

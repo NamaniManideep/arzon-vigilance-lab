@@ -10,9 +10,9 @@ import {
   Clock,
   Copy,
   FileSpreadsheet,
-  KeyRound,
   Lock,
   Mail,
+  MessageCircle,
   Phone,
   RefreshCw,
   Send,
@@ -21,7 +21,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import { INVITE_CODE_REGEX } from '../lib/adminOps';
+import {
+  APPROVAL_WHATSAPP_DISPLAY,
+  buildApprovalWhatsAppUrl,
+  openApprovalWhatsAppLink,
+} from '../lib/whatsapp';
 import { DEMO_CASE_IDS } from '../types/pv';
 
 interface DemoLockScreenProps {
@@ -58,8 +62,6 @@ export function DemoLockScreen({ featureName, onOpenDemoCase }: DemoLockScreenPr
   const [checking, setChecking] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [copiedEmail, setCopiedEmail] = useState(false);
-  const [showPassInput, setShowPassInput] = useState(false);
-  const [upgradeCode, setUpgradeCode] = useState('');
   const [upgradeBusy, setUpgradeBusy] = useState(false);
   const [upgradeError, setUpgradeError] = useState('');
   const [upgradeSuccess, setUpgradeSuccess] = useState('');
@@ -70,27 +72,32 @@ export function DemoLockScreen({ featureName, onOpenDemoCase }: DemoLockScreenPr
     profile?.requestedRole === 'student' &&
     profile?.approvalStatus === 'pending';
 
+  const whatsappDetails = {
+    fullName: profile?.fullName || 'Learner',
+    email: profile?.email || '',
+    mobileNumber: profile?.mobileNumber,
+    degree: profile?.degree,
+    collegeName: profile?.collegeName,
+    graduationYear: profile?.graduationYear,
+    city: profile?.city,
+    cohort: profile?.cohort,
+    targetRole: profile?.targetRole,
+    isDemoUpgrade: true,
+  };
+
+  const whatsappUrl = buildApprovalWhatsAppUrl(whatsappDetails);
+
   const handleRequestUpgrade = async () => {
     setUpgradeError('');
     setUpgradeSuccess('');
     setStatusMsg('');
-    const cleanCode = upgradeCode.trim().toUpperCase();
-    if (cleanCode && !INVITE_CODE_REGEX.test(cleanCode)) {
-      setUpgradeError(
-        'Please enter a valid Access Pass in the format ARZ-XXXX-XXXX, or leave it blank to request manual Admin approval.'
-      );
-      return;
-    }
     setUpgradeBusy(true);
     try {
-      await requestStudentUpgrade({ accessCode: cleanCode || undefined });
+      await requestStudentUpgrade();
+      openApprovalWhatsAppLink(whatsappDetails);
       setUpgradeSuccess(
-        cleanCode
-          ? `Access pass ${cleanCode} verified and upgrade request sent! An Admin will unlock your full Student profile shortly.`
-          : 'Upgrade request sent! An Admin will verify your enrollment and unlock your full Student profile shortly.'
+        `Upgrade request sent! Please send the pre-filled WhatsApp message to ${APPROVAL_WHATSAPP_DISPLAY} so an Admin can approve your account in one click.`
       );
-      setUpgradeCode('');
-      setShowPassInput(false);
     } catch (err) {
       setUpgradeError(
         err instanceof Error && err.message
@@ -222,15 +229,18 @@ export function DemoLockScreen({ featureName, onOpenDemoCase }: DemoLockScreenPr
                     {profile.email}
                   </span>
                 )}
-                {profile?.accessCode && (
-                  <span className="inline-flex items-center gap-1 font-mono text-xs text-[#34D399] bg-[#16191F] border border-[#34D399]/35 px-2.5 py-1 rounded-md">
-                    <KeyRound className="w-3 h-3" />
-                    Verified Pass: {profile.accessCode}
-                  </span>
-                )}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] whitespace-nowrap"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Remind on WhatsApp ({APPROVAL_WHATSAPP_DISPLAY})
+              </a>
               <button
                 type="button"
                 disabled={checking}
@@ -244,7 +254,7 @@ export function DemoLockScreen({ featureName, onOpenDemoCase }: DemoLockScreenPr
                 href={`mailto:info@arzonglobal.com?subject=${encodeURIComponent(
                   `Student Upgrade Pending — ${profile?.fullName || 'Learner'}`
                 )}&body=${encodeURIComponent(
-                  `Hi Arzon Global Team,\n\nI submitted a Student upgrade request from my Free Demo account and would like to confirm activation.\n\nName: ${profile?.fullName || ''}\nRegistered Email: ${profile?.email || ''}\nMobile: ${profile?.mobileNumber || ''}\nAccess Pass: ${profile?.accessCode || 'None'}`
+                  `Hi Arzon Global Team,\n\nI submitted a Student upgrade request from my Free Demo account and would like to confirm activation.\n\nName: ${profile?.fullName || ''}\nRegistered Email: ${profile?.email || ''}\nMobile: ${profile?.mobileNumber || ''}`
                 )}`}
                 className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 whitespace-nowrap"
               >
@@ -304,39 +314,9 @@ export function DemoLockScreen({ featureName, onOpenDemoCase }: DemoLockScreenPr
             </div>
 
             <div className="pt-3 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-2 flex-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPassInput((prev) => !prev);
-                    setUpgradeError('');
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#38BDF8] hover:text-[#7DD3FC] cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  {showPassInput ? 'Hide Access Pass field' : 'Have an Access Pass? (optional)'}
-                </button>
-                {showPassInput && (
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-w-md">
-                    <input
-                      type="text"
-                      maxLength={24}
-                      value={upgradeCode}
-                      onChange={(e) => setUpgradeCode(e.target.value.toUpperCase())}
-                      placeholder="ARZ-XXXX-XXXX"
-                      className="flex-1 px-3 py-2 text-xs font-mono bg-[#16191F] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={upgradeBusy || !upgradeCode.trim()}
-                      onClick={handleRequestUpgrade}
-                      className="btn-tactile px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      Verify &amp; Request
-                    </button>
-                  </div>
-                )}
-              </div>
+              <p className="text-xs text-[#94A3B8]">
+                After requesting an upgrade, you&apos;ll be redirected to WhatsApp ({APPROVAL_WHATSAPP_DISPLAY}) to remind an Admin for one-click approval.
+              </p>
 
               <a
                 href={`mailto:info@arzonglobal.com?subject=${encodeURIComponent(

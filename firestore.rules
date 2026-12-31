@@ -69,26 +69,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(uid)).data.approvalStatus == 'approved';
     }
 
-    function isValidStudentInvite(data, code) {
-      return data.keys().hasAll(['code', 'boundEmail', 'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['code', 'boundEmail', 'studentName', 'cohort', 'status', 'createdByUid', 'createdByName', 'redeemedByUid', 'redeemedByEmail', 'createdAt', 'redeemedAt', 'updatedAt'])
-        && data.code is string && data.code == code && isValidInviteCode(data.code)
-        && data.boundEmail is string && data.boundEmail.size() <= 160
-        && (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 120))
-        && (!('cohort' in data) || (data.cohort is string && data.cohort.size() <= 60))
-        && data.status in ['active', 'redeemed', 'revoked']
-        && data.createdByUid is string && isValidId(data.createdByUid)
-        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
-        && (!('redeemedByUid' in data) || (data.redeemedByUid is string && data.redeemedByUid.size() <= 128 && isValidId(data.redeemedByUid)))
-        && (!('redeemedByEmail' in data) || (data.redeemedByEmail is string && data.redeemedByEmail.size() <= 160))
-        && data.createdAt is timestamp
-        && (!('redeemedAt' in data) || data.redeemedAt is timestamp)
-        && data.updatedAt is timestamp;
-    }
-
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'degree', 'cohort', 'targetRole', 'onboardingComplete', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'fullName', 'email', 'mobileNumber', 'role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'departmentTitle', 'degree', 'collegeName', 'graduationYear', 'city', 'cohort', 'targetRole', 'onboardingComplete', 'accessCode', 'lastActiveAt', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'mobileNumber', 'role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'departmentTitle', 'degree', 'collegeName', 'graduationYear', 'city', 'cohort', 'targetRole', 'onboardingComplete', 'accessCode', 'lastActiveAt', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'progressSummary', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == userId && data.uid.size() <= 128 && isValidId(data.uid)
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
@@ -111,6 +94,7 @@ service cloud.firestore {
         && (!('unlockedWeekOverride' in data) || (data.unlockedWeekOverride is number && data.unlockedWeekOverride >= 0 && data.unlockedWeekOverride <= 12))
         && (!('recommendationTag' in data) || data.recommendationTag in ['none', 'placement_ready', 'priority_followup', 'mentor_review'])
         && (!('leadershipNote' in data) || (data.leadershipNote is string && data.leadershipNote.size() <= 1000))
+        && (!('progressSummary' in data) || (data.progressSummary is map && data.progressSummary.size() <= 30))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -239,51 +223,10 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(adminUid);
     }
 
-    // One-time Student Access Passes (Invite-Only Enrollment Layer #1)
+    // Legacy student access passes (deprecated; locked to Super Admin cleanup only)
     match /studentInvites/{code} {
-      allow get: if isVerified() && isValidInviteCode(code) && (
-        isApprovedAdmin() ||
-        (existing().status == 'active' && (
-          existing().boundEmail == '' ||
-          (request.auth.token.email is string && existing().boundEmail == request.auth.token.email.lower())
-        ))
-      );
-      allow list: if isApprovedAdmin();
-      allow create: if isApprovedAdmin() && isValidInviteCode(code)
-        && isValidStudentInvite(incoming(), code)
-        && incoming().status == 'active'
-        && incoming().createdByUid == request.auth.uid
-        && !('redeemedByUid' in incoming())
-        && !('redeemedByEmail' in incoming())
-        && !('redeemedAt' in incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidInviteCode(code)
-        && isValidStudentInvite(incoming(), code)
-        && incoming().code == existing().code
-        && incoming().boundEmail == existing().boundEmail
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdByName == existing().createdByName
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          // Approved Admin can revoke an unused active pass
-          (isApprovedAdmin()
-            && existing().status == 'active'
-            && incoming().status == 'revoked'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-          // Verified Student atomically redeems their matching pass alongside creating users/{uid}
-          (existing().status == 'active'
-            && incoming().status == 'redeemed'
-            && (existing().boundEmail == '' || (request.auth.token.email is string && existing().boundEmail == request.auth.token.email.lower()))
-            && incoming().redeemedByUid == request.auth.uid
-            && request.auth.token.email is string
-            && incoming().redeemedByEmail == request.auth.token.email.lower()
-            && incoming().redeemedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'redeemedByUid', 'redeemedByEmail', 'redeemedAt', 'updatedAt'])
-            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.accessCode == code)
-        );
-      allow delete: if isSuperAdmin() && isValidInviteCode(code);
+      allow get, list, delete: if isSuperAdmin() && isValidInviteCode(code);
+      allow create, update: if false;
     }
 
     // Users collection (PII isolated to owner and approved Admins / Super Admins)
@@ -307,25 +250,17 @@ service cloud.firestore {
             && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
             && !('unlockedWeekOverride' in incoming())
             && !('recommendationTag' in incoming())
-            && !('leadershipNote' in incoming())) ||
-          // All new self-registered Student profiles require a valid one-time invite pass AND enter as pending
+            && !('leadershipNote' in incoming())
+            && !('progressSummary' in incoming())) ||
+          // All new self-registered Student / Admin profiles enter strictly as pending until approved
           (incoming().role == 'student'
             && incoming().approvalStatus == 'pending'
+            && incoming().requestedRole in ['student', 'admin']
             && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
             && !('unlockedWeekOverride' in incoming())
             && !('recommendationTag' in incoming())
             && !('leadershipNote' in incoming())
-            && (
-              (incoming().requestedRole == 'student'
-                && 'accessCode' in incoming()
-                && isValidInviteCode(incoming().accessCode)
-                && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'active'
-                && (get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == ''
-                    || (request.auth.token.email is string && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == request.auth.token.email.lower()))
-                && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'redeemed'
-                && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.redeemedByUid == request.auth.uid)
-              || incoming().requestedRole == 'admin'
-            ))
+            && !('progressSummary' in incoming()))
         );
       allow update: if isVerified() && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
@@ -343,7 +278,7 @@ service cloud.firestore {
             && incoming().get('isSuperAdmin', null) == existing().get('isSuperAdmin', null)
             && (!('lastActiveAt' in incoming()) || incoming().lastActiveAt == request.time)
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobileNumber', 'degree', 'collegeName', 'graduationYear', 'city', 'cohort', 'targetRole', 'departmentTitle', 'onboardingComplete', 'lastActiveAt', 'updatedAt'])) ||
-          // Demo Lead submits a Student upgrade request (stays role == 'lead' until Admin approves; optional one-time pass)
+          // Demo Lead submits a Student upgrade request (stays role == 'lead' until Admin approves)
           (isOwner(userId)
             && existing().role == 'lead'
             && incoming().email == existing().email
@@ -351,21 +286,10 @@ service cloud.firestore {
             && incoming().requestedRole == 'student'
             && incoming().approvalStatus == 'pending'
             && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['requestedRole', 'approvalStatus', 'accessCode', 'cohort', 'mobileNumber', 'updatedAt'])
-            && (
-              !('accessCode' in incoming()) ||
-              ('accessCode' in existing() && incoming().accessCode == existing().accessCode) ||
-              ((!('accessCode' in existing()) || existing().get('approvalStatus', 'approved') == 'approved')
-                && isValidInviteCode(incoming().accessCode)
-                && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'active'
-                && (get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == ''
-                    || (request.auth.token.email is string && get(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.boundEmail == request.auth.token.email.lower()))
-                && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.status == 'redeemed'
-                && getAfter(/databases/$(database)/documents/studentInvites/$(incoming().accessCode)).data.redeemedByUid == request.auth.uid)
-            )) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['requestedRole', 'approvalStatus', 'cohort', 'mobileNumber', 'updatedAt'])) ||
           // Super Admin has full approval, role, Super Admin seat, and override authority
           (isSuperAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'cohort', 'targetRole', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'isSuperAdmin', 'approvalStatus', 'approvedBy', 'cohort', 'targetRole', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'progressSummary', 'updatedAt'])) ||
           // Approved Admin (incl. Trainers) can convert Leads -> Approved Students
           (isApprovedAdmin()
             && existing().role == 'lead'
@@ -388,7 +312,7 @@ service cloud.firestore {
             && incoming().role == 'student'
             && (!('requestedRole' in existing()) || existing().requestedRole == 'student')
             && (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin == false)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'cohort', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'cohort', 'unlockedWeekOverride', 'recommendationTag', 'leadershipNote', 'progressSummary', 'updatedAt']))
         );
       allow delete: if isSuperAdmin() && isValidId(userId)
         && existing().email is string && existing().email.lower() != 'manideepnamani@gmail.com';

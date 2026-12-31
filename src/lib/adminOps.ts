@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   documentId,
   getDoc,
@@ -43,6 +44,7 @@ import {
   type TrainerRegistryEntry,
   type TrainerReviewRecord,
   type UserProfile,
+  type UserProgressSummary,
   type UserRole,
 } from '../types/pv';
 
@@ -704,7 +706,13 @@ export async function resetStudentFinalExam(
   studentUid: string,
   studentName: string
 ): Promise<void> {
-  await deleteDoc(doc(db, `users/${studentUid}/caseWork`, 'PV-FINAL-EXAM'));
+  const batch = writeBatch(db);
+  batch.delete(doc(db, `users/${studentUid}/caseWork`, 'PV-FINAL-EXAM'));
+  batch.update(doc(db, 'users', studentUid), {
+    progressSummary: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
   await logAuditEvent(
     actor,
     'RESET_FINAL_EXAM',
@@ -720,6 +728,7 @@ export async function resetStudentQuizAttempt(
 ): Promise<void> {
   const ref = doc(db, `users/${studentUid}/workspace`, 'assessment');
   const snap = await getDoc(ref);
+  const batch = writeBatch(db);
   if (snap.exists()) {
     let parsed: Record<string, unknown> = {};
     try {
@@ -739,12 +748,17 @@ export async function resetStudentQuizAttempt(
       quizCorrectCount: 0,
       quizTotalQuestions: 0,
     };
-    await updateDoc(ref, {
+    batch.update(ref, {
       quizScore: 0,
       payloadJson: safeSerializeJson(nextPayload, 59500),
       updatedAt: serverTimestamp(),
     });
   }
+  batch.update(doc(db, 'users', studentUid), {
+    progressSummary: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
   await logAuditEvent(
     actor,
     'RESET_TIMED_QUIZ',
@@ -853,62 +867,186 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
         else pendingStudents.push(profile);
       }
 
-      const [cwSnap, asmSnap, litSnap, opsSnap] = await Promise.all([
-        getDocs(query(collection(db, `users/${uDoc.id}/caseWork`), limit(60))),
-        getDoc(doc(db, `users/${uDoc.id}/workspace`, 'assessment')),
-        getDoc(doc(db, `users/${uDoc.id}/workspace`, 'literature')),
-        getDoc(doc(db, `users/${uDoc.id}/workspace`, 'ops')),
-      ]);
+      const rawSummary = d.progressSummary as Partial<UserProgressSummary> | undefined;
+      const hasFreshSummary =
+        rawSummary &&
+        typeof rawSummary === 'object' &&
+        typeof rawSummary.caseCount === 'number' &&
+        typeof rawSummary.unlockedWeek === 'number';
 
-      const cwMap: Record<string, CaseWorkRecord> = {};
+      let caseCount = 0;
       let gradedCount = 0;
       let passedCount = 0;
+      let unlockedWeek = 1;
+      let week6Satisfied = false;
+      let activeWeekGraded = 0;
+      let activeWeekPassed = 0;
+      let activeWeekRequired = 2;
+      let activeWeekSatisfied = false;
+      let icsrPts = 0;
       let finalExamScore: number | null = null;
       let finalExamCrit: number | null = null;
       let demoCompletedCount = 0;
-      let demoScoreSum = 0;
+      let demoAvgScore: number | null = null;
+      let screenedCount = 0;
+      let litPts = 0;
+      let opsCapaCount = 0;
+      let opsQcCount = 0;
+      let opsPts = 0;
+      let quizScore: number | null = null;
+      let quizSubmitted = false;
+      let vivaSelfChecked = 0;
 
-      cwSnap.forEach((c) => {
-        const cd = c.data();
-        const status = (cd.status || 'draft') as CaseWorkRecord['status'];
-        const acc = Number(cd.accuracyScore || 0);
-        const crit = Number(cd.criticalErrorCount || 0);
-        cwMap[c.id] = {
-          caseId: c.id,
-          ownerId: uDoc.id,
-          status,
-          isFinalExam: Boolean(cd.isFinalExam),
-          accuracyScore: acc,
-          criticalErrorCount: crit,
-          payload: {} as CaseWorkRecord['payload'],
-        };
-        if (c.id === 'PV-FINAL-EXAM' && status === 'graded') {
-          finalExamScore = acc;
-          finalExamCrit = crit;
-        } else if (c.id !== 'PV-FINAL-EXAM' && status === 'graded') {
-          gradedCount += 1;
-          if (acc >= MIN_PASS_ACCURACY_TO_UNLOCK) passedCount += 1;
+      if (hasFreshSummary) {
+        // Fast O(1) path: read server-maintained summary directly from users/{uid} (0 extra subcollection reads)
+        caseCount = Number(rawSummary.caseCount || 0);
+        gradedCount = Number(rawSummary.gradedCount || 0);
+        passedCount = Number(rawSummary.passedCount || 0);
+        const overrideWk = profile.unlockedWeekOverride;
+        unlockedWeek =
+          typeof overrideWk === 'number' && overrideWk > Number(rawSummary.unlockedWeek || 1)
+            ? overrideWk
+            : Number(rawSummary.unlockedWeek || 1);
+        week6Satisfied = Boolean(rawSummary.week6Satisfied);
+        activeWeekGraded = Number(rawSummary.activeWeekGraded || 0);
+        activeWeekPassed = Number(rawSummary.activeWeekPassed || 0);
+        activeWeekRequired = Number(rawSummary.activeWeekRequired || 2);
+        activeWeekSatisfied = Boolean(rawSummary.activeWeekSatisfied);
+        icsrPts = Number(rawSummary.icsrPts || 0);
+        finalExamScore = typeof rawSummary.finalExamScore === 'number' ? rawSummary.finalExamScore : null;
+        finalExamCrit = typeof rawSummary.finalExamCrit === 'number' ? rawSummary.finalExamCrit : null;
+        demoCompletedCount = Number(rawSummary.demoCompletedCount || 0);
+        demoAvgScore = typeof rawSummary.demoAvgScore === 'number' ? rawSummary.demoAvgScore : null;
+        screenedCount = Number(rawSummary.screenedCount || 0);
+        litPts = Number(rawSummary.litPts || 0);
+        opsCapaCount = Number(rawSummary.opsCapaCount || 0);
+        opsQcCount = Number(rawSummary.opsQcCount || 0);
+        opsPts = Number(rawSummary.opsPts || 0);
+        quizScore = typeof rawSummary.quizScore === 'number' ? rawSummary.quizScore : null;
+        quizSubmitted = Boolean(rawSummary.quizSubmitted);
+        vivaSelfChecked = Number(rawSummary.vivaSelfChecked || 0);
+        profile.progressSummary = rawSummary as UserProgressSummary;
+      } else {
+        // Legacy fallback for profiles created before server-side progressSummary existed (or after a reset)
+        const [cwSnap, asmSnap, litSnap, opsSnap] = await Promise.all([
+          getDocs(query(collection(db, `users/${uDoc.id}/caseWork`), limit(60))),
+          getDoc(doc(db, `users/${uDoc.id}/workspace`, 'assessment')),
+          getDoc(doc(db, `users/${uDoc.id}/workspace`, 'literature')),
+          getDoc(doc(db, `users/${uDoc.id}/workspace`, 'ops')),
+        ]);
+
+        const cwMap: Record<string, CaseWorkRecord> = {};
+        let demoScoreSum = 0;
+
+        cwSnap.forEach((c) => {
+          const cd = c.data();
+          const status = (cd.status || 'draft') as CaseWorkRecord['status'];
+          const acc = Number(cd.accuracyScore || 0);
+          const crit = Number(cd.criticalErrorCount || 0);
+          cwMap[c.id] = {
+            caseId: c.id,
+            ownerId: uDoc.id,
+            status,
+            isFinalExam: Boolean(cd.isFinalExam),
+            accuracyScore: acc,
+            criticalErrorCount: crit,
+            payload: {} as CaseWorkRecord['payload'],
+          };
+          if (c.id === 'PV-FINAL-EXAM' && status === 'graded') {
+            finalExamScore = acc;
+            finalExamCrit = crit;
+          } else if (c.id !== 'PV-FINAL-EXAM' && status === 'graded') {
+            gradedCount += 1;
+            if (acc >= MIN_PASS_ACCURACY_TO_UNLOCK) passedCount += 1;
+          }
+          if ((DEMO_CASE_IDS as readonly string[]).includes(c.id) && status === 'graded') {
+            demoCompletedCount += 1;
+            demoScoreSum += acc;
+          }
+        });
+        caseCount = cwSnap.size;
+        demoAvgScore =
+          demoCompletedCount > 0 ? Math.round(demoScoreSum / demoCompletedCount) : null;
+
+        const computedUnlock = computeWeekUnlockStatus(
+          cwMap,
+          SYNTHETIC_CASES,
+          false,
+          profile.unlockedWeekOverride
+        );
+        unlockedWeek = computedUnlock.unlockedWeek;
+        week6Satisfied = Boolean(computedUnlock.weekProgress[6]?.satisfied);
+        const activeWeekInfo = computedUnlock.weekProgress[unlockedWeek];
+        activeWeekGraded = activeWeekInfo?.graded ?? 0;
+        activeWeekPassed = activeWeekInfo?.passed ?? 0;
+        activeWeekRequired = activeWeekInfo?.required ?? 2;
+        activeWeekSatisfied = Boolean(activeWeekInfo?.satisfied);
+
+        screenedCount = litSnap.exists() ? Number(litSnap.data().screenedCount || 0) : 0;
+        opsCapaCount = opsSnap.exists() ? Number(opsSnap.data().capaCount || 0) : 0;
+        opsQcCount = opsSnap.exists() ? Number(opsSnap.data().qcCount || 0) : 0;
+
+        quizScore = asmSnap.exists() ? Number(asmSnap.data().quizScore || 0) : null;
+        if (asmSnap.exists()) {
+          try {
+            const parsedAsm = JSON.parse(String(asmSnap.data().payloadJson || '{}'));
+            quizSubmitted = Boolean(parsedAsm.quizSubmitted);
+            if (parsedAsm.vivaSelfChecks && typeof parsedAsm.vivaSelfChecks === 'object') {
+              vivaSelfChecked = Object.values(parsedAsm.vivaSelfChecks).filter(Boolean).length;
+            }
+          } catch {
+            quizSubmitted = false;
+          }
         }
-        if ((DEMO_CASE_IDS as readonly string[]).includes(c.id) && status === 'graded') {
-          demoCompletedCount += 1;
-          demoScoreSum += acc;
+
+        const gradedPracticeList = Object.values(cwMap).filter(
+          (cw) => !cw.isFinalExam && cw.status === 'graded'
+        );
+        const avgPractice =
+          gradedPracticeList.length > 0
+            ? gradedPracticeList.reduce((acc, c) => acc + c.accuracyScore, 0) / gradedPracticeList.length
+            : 0;
+        const coverageBonus = Math.min(1, gradedPracticeList.length / 3);
+        const icsrRaw =
+          finalExamScore !== null
+            ? avgPractice * 0.5 + finalExamScore * 0.5
+            : avgPractice * coverageBonus;
+        icsrPts = Math.min(35, Math.round((icsrRaw / 100) * 35));
+
+        let litPayload: { screenings?: Record<string, { abstractId?: string; decision?: string }> } | undefined;
+        if (litSnap.exists()) {
+          try {
+            litPayload = JSON.parse(String(litSnap.data().payloadJson || '{}'));
+          } catch {
+            litPayload = undefined;
+          }
         }
-      });
-      const demoAvgScore =
-        demoCompletedCount > 0 ? Math.round(demoScoreSum / demoCompletedCount) : null;
+        let opsPayload:
+          | {
+              reconciliation?: Array<{ reconciled?: boolean }>;
+              qcErrors?: Array<{ status?: string }>;
+              capas?: Array<unknown>;
+              handoverNotes?: string;
+            }
+          | undefined;
+        if (opsSnap.exists()) {
+          try {
+            opsPayload = JSON.parse(String(opsSnap.data().payloadJson || '{}'));
+          } catch {
+            opsPayload = undefined;
+          }
+        }
 
-      const { unlockedWeek, weekProgress } = computeWeekUnlockStatus(
-        cwMap,
-        SYNTHETIC_CASES,
-        false,
-        profile.unlockedWeekOverride
-      );
+        litPts = litPayload?.screenings
+          ? computeLiteraturePoints(litPayload.screenings, LITERATURE_ABSTRACTS)
+          : Math.min(15, Math.round((screenedCount / Math.max(1, LITERATURE_ABSTRACTS.length)) * 0.4 * 15));
+        opsPts = opsPayload
+          ? computeOpsPoints(opsPayload)
+          : opsSnap.exists()
+          ? Math.min(20, Math.round((Math.min(1, opsCapaCount / 2) * 0.25 + (opsQcCount > 0 ? 0.25 : 0)) * 20))
+          : 0;
+      }
 
-      const screenedCount = litSnap.exists() ? Number(litSnap.data().screenedCount || 0) : 0;
-      const opsCapaCount = opsSnap.exists() ? Number(opsSnap.data().capaCount || 0) : 0;
-      const opsQcCount = opsSnap.exists() ? Number(opsSnap.data().qcCount || 0) : 0;
-
-      const activeWeekInfo = weekProgress[unlockedWeek];
       let stuckLabel = '12-Week Task & 2 Projects completed';
       if (storedRole === 'lead') {
         stuckLabel =
@@ -921,79 +1059,19 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
         stuckLabel = 'Waiting for approval';
       } else if (reviewsMap[uDoc.id]?.completionStatus === 'completed') {
         stuckLabel = 'Completed & Signed Off';
-      } else if (weekProgress[6]?.satisfied && screenedCount < LITERATURE_ABSTRACTS.length) {
+      } else if (week6Satisfied && screenedCount < LITERATURE_ABSTRACTS.length) {
         stuckLabel = `Project 1 · ${screenedCount}/${LITERATURE_ABSTRACTS.length} articles`;
       } else if (unlockedWeek === 12 && finalExamScore === null) {
         stuckLabel = 'Final Exam pending (Week 12)';
-      } else if (activeWeekInfo && !activeWeekInfo.satisfied) {
+      } else if (!activeWeekSatisfied) {
         stuckLabel =
-          activeWeekInfo.graded === 0
+          activeWeekGraded === 0
             ? `12-Wk Task W${unlockedWeek} · Not started`
-            : `12-Wk Task W${unlockedWeek} · ${activeWeekInfo.passed}/${activeWeekInfo.required} passed`;
-      }
-
-      const quizScore = asmSnap.exists() ? Number(asmSnap.data().quizScore || 0) : null;
-      let quizSubmitted = false;
-      let vivaSelfChecked = 0;
-      if (asmSnap.exists()) {
-        try {
-          const parsedAsm = JSON.parse(String(asmSnap.data().payloadJson || '{}'));
-          quizSubmitted = Boolean(parsedAsm.quizSubmitted);
-          if (parsedAsm.vivaSelfChecks && typeof parsedAsm.vivaSelfChecks === 'object') {
-            vivaSelfChecked = Object.values(parsedAsm.vivaSelfChecks).filter(Boolean).length;
-          }
-        } catch {
-          quizSubmitted = false;
-        }
+            : `12-Wk Task W${unlockedWeek} · ${activeWeekPassed}/${activeWeekRequired} passed`;
       }
 
       // Align with WorkspaceContext.computeWeightedProgress (15% Knowledge + 35% ICSR + 15% Lit + 20% Ops + 15% Viva)
       const knowledgePts = quizSubmitted ? Math.round(((quizScore || 0) / 100) * 15) : 0;
-      const gradedPracticeList = Object.values(cwMap).filter(
-        (cw) => !cw.isFinalExam && cw.status === 'graded'
-      );
-      const avgPractice =
-        gradedPracticeList.length > 0
-          ? gradedPracticeList.reduce((acc, c) => acc + c.accuracyScore, 0) / gradedPracticeList.length
-          : 0;
-      const coverageBonus = Math.min(1, gradedPracticeList.length / 3);
-      const icsrRaw =
-        finalExamScore !== null
-          ? avgPractice * 0.5 + finalExamScore * 0.5
-          : avgPractice * coverageBonus;
-      const icsrPts = Math.min(35, Math.round((icsrRaw / 100) * 35));
-      let litPayload: { screenings?: Record<string, { abstractId?: string; decision?: string }> } | undefined;
-      if (litSnap.exists()) {
-        try {
-          litPayload = JSON.parse(String(litSnap.data().payloadJson || '{}'));
-        } catch {
-          litPayload = undefined;
-        }
-      }
-      let opsPayload:
-        | {
-            reconciliation?: Array<{ reconciled?: boolean }>;
-            qcErrors?: Array<{ status?: string }>;
-            capas?: Array<unknown>;
-            handoverNotes?: string;
-          }
-        | undefined;
-      if (opsSnap.exists()) {
-        try {
-          opsPayload = JSON.parse(String(opsSnap.data().payloadJson || '{}'));
-        } catch {
-          opsPayload = undefined;
-        }
-      }
-
-      const litPts = litPayload?.screenings
-        ? computeLiteraturePoints(litPayload.screenings, LITERATURE_ABSTRACTS)
-        : Math.min(15, Math.round((screenedCount / Math.max(1, LITERATURE_ABSTRACTS.length)) * 0.4 * 15));
-      const opsPts = opsPayload
-        ? computeOpsPoints(opsPayload)
-        : opsSnap.exists()
-        ? Math.min(20, Math.round((Math.min(1, opsCapaCount / 2) * 0.25 + (opsQcCount > 0 ? 0.25 : 0)) * 20))
-        : 0;
       const vivaPts = reviewsMap[uDoc.id]
         ? Math.min(15, Math.round(reviewsMap[uDoc.id].vivaScore))
         : Math.min(12, Math.round((vivaSelfChecked / 8) * 10));
@@ -1009,7 +1087,7 @@ export async function loadCohortMonitoringData(isSuperAdmin: boolean): Promise<{
 
       rows.push({
         profile,
-        caseCount: cwSnap.size,
+        caseCount,
         gradedCount,
         passedCount,
         unlockedWeek,

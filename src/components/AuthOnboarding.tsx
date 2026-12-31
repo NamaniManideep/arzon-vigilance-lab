@@ -10,7 +10,6 @@ import {
   Globe,
   GraduationCap,
   Handshake,
-  KeyRound,
   Landmark,
   Layers,
   Lock,
@@ -28,7 +27,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { TARGET_PV_ROLES, TRANSPARENCY_DISCLAIMER } from '../data/curriculum';
 import { SYNTHETIC_CASES } from '../data/cases';
-import { INVITE_CODE_REGEX } from '../lib/adminOps';
+import { APPROVAL_WHATSAPP_DISPLAY, openApprovalWhatsAppLink } from '../lib/whatsapp';
 import type { DegreeType, UserRole } from '../types/pv';
 import { ArzonBrandLockup } from './ArzonBrand';
 import { AuthAccessModal } from './AuthAccessModal';
@@ -310,7 +309,6 @@ export function AuthOnboarding() {
   const [cohort, setCohort] = useState(profile?.cohort || 'Hyderabad Cohort 2026');
   const [targetRole, setTargetRole] = useState(profile?.targetRole || TARGET_PV_ROLES[0].title);
   const [departmentTitle, setDepartmentTitle] = useState('PV Trainer / Mentor');
-  const [accessCode, setAccessCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [activeSection, setActiveSection] = useState('how-it-works');
@@ -344,16 +342,10 @@ export function AuthOnboarding() {
     const effectivePortal = isCategoryLocked && lockedCategory ? lockedCategory : selectedPortal;
     const isAdminReq = effectivePortal === 'admin';
     const isLeadReq = effectivePortal === 'lead';
-    const needsInvitePass = !isAdminReq && !isLeadReq && !hasExistingDoc && !isSuperAdmin;
     const handleFinish = async (e: React.FormEvent) => {
       e.preventDefault();
       if (fullName.trim().length < 2) {
         setFormError('Please enter your full name (at least 2 characters).');
-        return;
-      }
-      const cleanCode = accessCode.trim().toUpperCase();
-      if (needsInvitePass && !INVITE_CODE_REGEX.test(cleanCode)) {
-        setFormError('Please enter your personal access pass in the format ARZ-XXXX-XXXX.');
         return;
       }
       const digitsOnly = mobileNumber.replace(/\D/g, '');
@@ -379,8 +371,20 @@ export function AuthOnboarding() {
           targetRole,
           departmentTitle: isAdminReq ? departmentTitle : undefined,
           requestedRole: effectivePortal,
-          accessCode: needsInvitePass ? cleanCode : undefined,
         });
+        if (!isAdminReq && !isLeadReq && !isSuperAdmin) {
+          openApprovalWhatsAppLink({
+            fullName: fullName.trim(),
+            email: firebaseUser.email || profile.email,
+            mobileNumber: mobileNumber.trim() || undefined,
+            degree,
+            collegeName: collegeName.trim() || undefined,
+            graduationYear: graduationYear.trim() || undefined,
+            city: city.trim() || undefined,
+            cohort,
+            targetRole,
+          });
+        }
       } catch (err) {
         setFormError(
           err instanceof Error && err.message
@@ -467,40 +471,11 @@ export function AuthOnboarding() {
             {isAdminReq
               ? 'Your Admin profile request (includes Trainer & Mentor tools) will be saved for Super Admin approval. Once submitted, this account is locked to the Admin category.'
               : isLeadReq
-              ? 'Explore Arzon Vigilance Lab right away with 2 foundational Week 1 safety cases. No access pass required — remaining 31 cases and Projects 1–2 unlock once our admissions team converts your account to an enrolled Student.'
-              : 'Enrollment is invite-only. Enter your one-time personal access pass below — after submission, an Admin will also approve your profile before unlocking your 12-Week Task cases.'}
+              ? 'Explore Arzon Vigilance Lab right away with 2 foundational Week 1 safety cases. Remaining 31 cases and Projects 1–2 unlock once our Admin team approves your enrollment.'
+              : `Fill in your details below to register. After submitting, you will be redirected to WhatsApp (${APPROVAL_WHATSAPP_DISPLAY}) with a pre-filled reminder so an Admin can approve your profile in one click and unlock full access immediately.`}
           </p>
 
           <form onSubmit={handleFinish} className="space-y-5">
-            {needsInvitePass && (
-              <div className="p-4 rounded-xl bg-[#0F1114] border border-[#38BDF8]/35 space-y-2">
-                <label
-                  htmlFor="student-access-code"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-[#7DD3FC]"
-                >
-                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                  Personal Student Access Pass <span className="text-[#FB7185]">*</span>
-                </label>
-                <input
-                  id="student-access-code"
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={16}
-                  value={accessCode}
-                  onChange={(e) => {
-                    const formatted = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
-                    setAccessCode(formatted);
-                  }}
-                  placeholder="ARZ-XXXX-XXXX"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono tracking-wider border border-[#2A303B] rounded-lg bg-[#16191F] text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none uppercase"
-                  required
-                />
-                <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-                  Single-use pass issued by your Arzon Global coordinator. If you don&apos;t have a code yet, please contact the admissions desk before continuing.
-                </p>
-              </div>
-            )}
 
             <div>
               <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">
@@ -682,7 +657,7 @@ export function AuthOnboarding() {
                 ? 'Submit Admin Request for Approval'
                 : isLeadReq
                 ? 'Start Free Demo (2 Cases)'
-                : 'Submit Student Profile for Approval'}
+                : 'Submit & Remind Admin on WhatsApp'}
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
@@ -825,7 +800,7 @@ export function AuthOnboarding() {
                           Try Free Demo
                         </span>
                         <span className="block text-[11px] font-medium text-[#08111A]/75 leading-tight mt-0.5 truncate">
-                          2 free cases · No pass
+                          2 free cases · Instant
                         </span>
                       </span>
                     </span>

@@ -31,6 +31,33 @@ export interface UserProfile {
   unlockedWeekOverride?: number;
   recommendationTag?: RecommendationTag;
   leadershipNote?: string;
+  progressSummary?: UserProgressSummary;
+}
+
+export interface UserProgressSummary {
+  caseCount: number;
+  gradedCount: number;
+  passedCount: number;
+  unlockedWeek: number;
+  week6Satisfied: boolean;
+  activeWeekGraded: number;
+  activeWeekPassed: number;
+  activeWeekRequired: number;
+  activeWeekSatisfied: boolean;
+  icsrPts: number;
+  finalExamScore: number | null;
+  finalExamCrit: number | null;
+  demoCompletedCount: number;
+  demoAvgScore: number | null;
+  quizScore: number | null;
+  quizSubmitted: boolean;
+  vivaSelfChecked: number;
+  screenedCount: number;
+  litPts: number;
+  opsCapaCount: number;
+  opsQcCount: number;
+  opsPts: number;
+  updatedAtIso?: string;
 }
 
 export type StudentInviteStatus = 'active' | 'redeemed' | 'revoked';

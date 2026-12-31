@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, LogOut, MailCheck, RefreshCw, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, LogOut, MailCheck, MessageCircle, RefreshCw, ShieldAlert } from 'lucide-react';
 import { AppShell } from './components/AppShell';
 import { ArzonBrandLockup } from './components/ArzonBrand';
 import { AuthOnboarding } from './components/AuthOnboarding';
@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { WorkspaceProvider, useWorkspace } from './contexts/WorkspaceContext';
 import { SYNTHETIC_CASES } from './data/cases';
 import { LITERATURE_ABSTRACTS } from './data/literatureAndQuiz';
+import { APPROVAL_WHATSAPP_DISPLAY, buildApprovalWhatsAppUrl } from './lib/whatsapp';
 import type { AppView } from './types/pv';
 
 const AssessmentHub = lazy(() => import('./components/AssessmentHub').then((m) => ({ default: m.AssessmentHub })));
@@ -255,6 +256,17 @@ function AppContent() {
   // Mandatory Approval Gate for ALL new Student and Admin signups
   if (isPendingApproval || isRejected) {
     const isAdminReq = profile.requestedRole === 'admin';
+    const whatsappUrl = buildApprovalWhatsAppUrl({
+      fullName: profile.fullName,
+      email: profile.email,
+      mobileNumber: profile.mobileNumber,
+      degree: profile.degree,
+      collegeName: profile.collegeName,
+      graduationYear: profile.graduationYear,
+      city: profile.city,
+      cohort: profile.cohort,
+      targetRole: profile.targetRole,
+    });
     return (
       <div className="min-h-screen bg-[#0F1114] text-[#F3F6FA] flex items-center justify-center p-6">
         <div className="max-w-lg w-full bg-[#16191F] border border-[#2A303B] rounded-2xl p-8 space-y-6 text-center">
@@ -276,20 +288,31 @@ function AppContent() {
                 ? 'Access request not approved'
                 : isAdminReq
                 ? 'Admin request pending Super Admin approval'
-                : 'Student profile pending Admin approval'}
+                : 'Send reminder for instant Admin approval'}
             </h1>
             <p className="text-xs text-[#A3ADBC] leading-relaxed">
               {isRejected
                 ? 'Your account request was declined by an administrator. Please contact Arzon Global support if you believe this is a mistake.'
                 : isAdminReq
                 ? `Hi ${profile.fullName}, your Admin / Trainer profile request is saved securely. One of the 2 Super Admins must approve your access before you can view any student data.`
-                : `Hi ${profile.fullName}, your Student profile (${profile.degree} · ${profile.cohort}) is saved securely. An Admin will approve your access shortly so you can begin Week 1.`}
+                : `Hi ${profile.fullName}, your Student profile (${profile.degree} · ${profile.cohort}) is saved! Send the pre-filled WhatsApp reminder to ${APPROVAL_WHATSAPP_DISPLAY} so our Admin can approve you in one click and give you direct access right away.`}
             </p>
             <p className="text-[11px] text-[#7A8597] pt-1">
               This account is locked to the <strong className="text-[#CBD5E1]">{isAdminReq ? 'Admin' : 'Student'}</strong> category. Only the Super Admin can change an account&apos;s category.
             </p>
           </div>
-          <div className="flex items-center justify-center gap-3 pt-2">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-2">
+            {!isRejected && !isAdminReq && (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-tactile inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] whitespace-nowrap"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Send WhatsApp Reminder ({APPROVAL_WHATSAPP_DISPLAY})
+              </a>
+            )}
             {!isRejected && (
               <button
                 type="button"
@@ -302,16 +325,16 @@ function AppContent() {
                     setChecking(false);
                   }
                 }}
-                className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer disabled:opacity-60"
+                className="btn-tactile inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
                 {checking ? 'Checking...' : 'Check Approval Status'}
               </button>
             )}
             <button
               type="button"
               onClick={signOut}
-              className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/40 cursor-pointer"
+              className="btn-tactile inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/40 cursor-pointer whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               Sign out

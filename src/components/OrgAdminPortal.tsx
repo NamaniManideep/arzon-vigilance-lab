@@ -2,17 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
-  Ban,
   Bell,
-  Check,
   CheckCircle2,
   ClipboardCheck,
-  Copy,
   FileDown,
   FileSpreadsheet,
   GraduationCap,
   History,
-  KeyRound,
   Mail,
   MapPin,
   Phone,
@@ -36,8 +32,6 @@ import {
   approveUserProfile,
   assignSuperAdminSeat,
   convertLeadToStudent,
-  createStudentInvite,
-  listStudentInvites,
   loadCohortMonitoringData,
   MAX_SUPER_ADMINS,
   overrideStudentWeek,
@@ -48,7 +42,6 @@ import {
   resetStudentFinalExam,
   resetStudentQuizAttempt,
   revokeAdminAccess,
-  revokeStudentInvite,
   runCleanSlateReset,
   saveTrainerEvaluationBatch,
   sendStudentReminder,
@@ -64,12 +57,11 @@ import {
   type AuditLogRecord,
   type RecommendationTag,
   type ReminderRecord,
-  type StudentInviteRecord,
   type TrainerRegistryEntry,
   type UserProfile,
 } from '../types/pv';
 
-type AdminTab = 'approvals' | 'logins' | 'leads' | 'passes' | 'students' | 'sheets' | 'team' | 'audit';
+type AdminTab = 'approvals' | 'logins' | 'leads' | 'students' | 'sheets' | 'team' | 'audit';
 type RosterFilter = 'all' | 'inactive' | 'recommended' | 'completed';
 type LeadFilter = 'all' | 'complete' | 'in_progress' | 'not_started';
 type LoginFilter = 'all' | 'pending' | 'today' | 'lead' | 'student' | 'admin';
@@ -114,15 +106,6 @@ export function OrgAdminPortal() {
   const [resetPreview, setResetPreview] = useState<CleanSlateSummary | null>(null);
   const [resetPreviewLoading, setResetPreviewLoading] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
-
-  // Personal Student Access Passes state
-  const [invites, setInvites] = useState<StudentInviteRecord[]>([]);
-  const [inviteStudentName, setInviteStudentName] = useState('');
-  const [inviteBoundEmail, setInviteBoundEmail] = useState('');
-  const [inviteCohort, setInviteCohort] = useState('Hyderabad Cohort 2026');
-  const [lastIssuedInvite, setLastIssuedInvite] = useState<StudentInviteRecord | null>(null);
-  const [copiedKey, setCopiedKey] = useState('');
-  const [inviteFilter, setInviteFilter] = useState<'all' | 'active' | 'redeemed' | 'revoked'>('all');
 
   // Leads (Free Demo) category & conversion modal state
   const [leadSearch, setLeadSearch] = useState('');
@@ -192,17 +175,13 @@ export function OrgAdminPortal() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [data, inviteList] = await Promise.all([
-        loadCohortMonitoringData(isSuperAdmin),
-        listStudentInvites().catch(() => [] as StudentInviteRecord[]),
-      ]);
+      const data = await loadCohortMonitoringData(isSuperAdmin);
       setRows(data.rows);
       setPendingStudents(data.pendingStudents);
       setPendingAdmins(data.pendingAdmins);
       setAdmins(data.admins);
       setSuperAdmins(data.superAdmins);
       setAuditLogs(data.auditLogs);
-      setInvites(inviteList);
       if (data.rows.length > 0 && !selectedUidRef.current) {
         const firstStudent = data.rows.find((r) => r.profile.role === 'student') || data.rows[0];
         setSelectedUid(firstStudent.profile.uid);
@@ -261,14 +240,6 @@ export function OrgAdminPortal() {
     [studentRows]
   );
   const totalPendingCount = pendingStudents.length + (isSuperAdmin ? pendingAdmins.length : 0);
-  const activeInvitesCount = useMemo(
-    () => invites.filter((inv) => inv.status === 'active').length,
-    [invites]
-  );
-  const filteredInvites = useMemo(() => {
-    if (inviteFilter === 'all') return invites;
-    return invites.filter((inv) => inv.status === inviteFilter);
-  }, [invites, inviteFilter]);
 
   // Track exact Super Admin seats occupied (primary email counts as seat #1)
   const effectiveSuperAdminCount = useMemo(() => {
@@ -671,77 +642,14 @@ export function OrgAdminPortal() {
       setResetConfirmText('');
       setSelectedUid('');
       showToast(
-        `Clean Slate complete: cleared ${cleared.users} user(s), ${cleared.caseWorkDocs} case doc(s), ${cleared.workspaceDocs} workspace doc(s), ${cleared.trainerReviews} review(s), ${cleared.reminders} reminder(s), and ${cleared.studentInvites} access pass(es).`
+        `Clean Slate complete: cleared ${cleared.users} user(s), ${cleared.caseWorkDocs} case doc(s), ${cleared.workspaceDocs} workspace doc(s), ${cleared.trainerReviews} review(s), and ${cleared.reminders} reminder(s).`
       );
-      setLastIssuedInvite(null);
       await refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Clean Slate Reset failed. Please try again.');
     } finally {
       setBusy(false);
     }
-  };
-
-  const handleIssueInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!actor) return;
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      const created = await createStudentInvite(actor, {
-        boundEmail: inviteBoundEmail,
-        studentName: inviteStudentName,
-        cohort: inviteCohort,
-      });
-      setLastIssuedInvite(created);
-      setInvites((prev) => [created, ...prev]);
-      setInviteStudentName('');
-      setInviteBoundEmail('');
-      showToast(`Issued one-time access pass ${created.code}`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not issue access pass.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRevokeInvite = async (code: string) => {
-    if (!actor) return;
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      await revokeStudentInvite(actor, code);
-      setInvites((prev) =>
-        prev.map((inv) => (inv.code === code ? { ...inv, status: 'revoked' } : inv))
-      );
-      if (lastIssuedInvite?.code === code) {
-        setLastIssuedInvite(null);
-      }
-      showToast(`Revoked access pass ${code}`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not revoke access pass.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCopyText = async (text: string, key: string, toastMsg: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      showToast(toastMsg);
-      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 2200);
-    } catch {
-      setErrorMsg('Clipboard copy was blocked by your browser. Please select and copy the code manually.');
-    }
-  };
-
-  const buildInviteShareMessage = (inv: StudentInviteRecord) => {
-    const greeting = inv.studentName ? `Hi ${inv.studentName},` : 'Hi,';
-    const emailLine = inv.boundEmail
-      ? `\nPlease sign up using this verified email: ${inv.boundEmail}`
-      : '';
-    return `${greeting}\n\nYour personal one-time access pass for Arzon Vigilance Lab is:\n${inv.code}${emailLine}\n\nLink: ${window.location.origin}\n\nNote: This code works once. After submitting your profile, our team will complete final approval before unlocking your cases.`;
   };
 
   if (!isOrgAdmin) {
@@ -904,7 +812,6 @@ export function OrgAdminPortal() {
               { id: 'approvals', label: `Approvals (${totalPendingCount})`, icon: UserCheck },
               { id: 'logins', label: `All Logins (${rows.length})`, icon: History },
               { id: 'leads', label: `Leads (${leadRows.length})`, icon: Sparkles },
-              { id: 'passes', label: `Access Passes (${activeInvitesCount})`, icon: KeyRound },
               { id: 'students', label: `Students (${studentRows.length})`, icon: ClipboardCheck },
               { id: 'sheets', label: 'Sheets Tracker', icon: FileSpreadsheet },
               { id: 'team', label: 'Admins', icon: UserCog },
@@ -949,7 +856,7 @@ export function OrgAdminPortal() {
             <div className="p-4 border-b border-white/[0.08]">
               <h2 className="text-sm font-semibold text-[#F3F6FA]">Pending Student Signups ({pendingStudents.length})</h2>
               <p className="text-xs text-[#7A8597] mt-0.5">
-                New students cannot access 12-Week Task cases until an Admin approves their profile.
+                Students submit their details and send a WhatsApp reminder — click <strong className="text-[#34D399]">Approve Student</strong> for instant full access.
               </p>
             </div>
             {pendingStudents.length === 0 ? (
@@ -990,12 +897,6 @@ export function OrgAdminPortal() {
                           {u.collegeName ? ` · ${u.collegeName}` : ''}
                           {u.city ? ` · ${u.city}` : ''} · {u.cohort} · Target role: {u.targetRole}
                         </p>
-                        {u.accessCode && (
-                          <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[11px] font-mono font-semibold text-[#7DD3FC]">
-                            <KeyRound className="w-3 h-3 shrink-0" />
-                            Verified Pass: {u.accessCode}
-                          </p>
-                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 max-w-full">
                         <button
@@ -1382,12 +1283,6 @@ export function OrgAdminPortal() {
                               </span>
                             )}
                           </div>
-                          {r.profile.accessCode && (
-                            <p className="text-[10px] font-mono text-[#7DD3FC] mt-0.5 inline-flex items-center gap-1">
-                              <KeyRound className="w-2.5 h-2.5 shrink-0" />
-                              Verified Pass: {r.profile.accessCode}
-                            </p>
-                          )}
                           <a
                             href={`mailto:${r.profile.email}`}
                             className="text-[11px] text-[#A3ADBC] hover:text-[#38BDF8] inline-flex items-center gap-1 mt-0.5 block"
@@ -1467,263 +1362,6 @@ export function OrgAdminPortal() {
                       </tr>
                     );
                   })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : tab === 'passes' ? (
-        <div className="space-y-5">
-          {/* Issue Personal One-Time Student Access Pass */}
-          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl p-5 space-y-4">
-            <div>
-              <h2 className="text-sm font-semibold text-[#F3F6FA] inline-flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-[#38BDF8]" />
-                Issue Personal Student Access Pass
-              </h2>
-              <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed">
-                Every new student needs a unique one-time code (<span className="font-mono text-[#CBD5E1]">ARZ-XXXX-XXXX</span>) before they can submit their profile. Locking a pass to the student&apos;s exact email ensures nobody else can reuse a forwarded code.
-              </p>
-            </div>
-
-            <form onSubmit={handleIssueInvite} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-3">
-                <label className="block text-[11px] font-medium text-[#CBD5E1] mb-1">
-                  Student Name (optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  value={inviteStudentName}
-                  onChange={(e) => setInviteStudentName(e.target.value)}
-                  placeholder="e.g., Ananya Sharma"
-                  className="w-full px-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
-                />
-              </div>
-              <div className="md:col-span-4">
-                <label className="block text-[11px] font-medium text-[#CBD5E1] mb-1">
-                  Lock to Student Email (recommended)
-                </label>
-                <input
-                  type="email"
-                  maxLength={160}
-                  value={inviteBoundEmail}
-                  onChange={(e) => setInviteBoundEmail(e.target.value)}
-                  placeholder="student@gmail.com"
-                  className="w-full px-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
-                />
-              </div>
-              <div className="md:col-span-3">
-                <label className="block text-[11px] font-medium text-[#CBD5E1] mb-1">
-                  Batch / Cohort
-                </label>
-                <input
-                  type="text"
-                  maxLength={60}
-                  value={inviteCohort}
-                  onChange={(e) => setInviteCohort(e.target.value)}
-                  placeholder="Hyderabad Cohort 2026"
-                  className="w-full px-3 py-2 text-xs bg-[#0F1114] border border-[#2A303B] rounded-lg text-[#F3F6FA] placeholder-[#64748B] focus:border-[#38BDF8] focus:outline-none"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="btn-tactile w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  Generate Pass
-                </button>
-              </div>
-            </form>
-
-            {lastIssuedInvite && (
-              <div className="p-4 rounded-xl bg-[#0B151D] border border-[#38BDF8]/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <p className="text-[11px] font-semibold text-[#34D399]">
-                    Pass Ready — Share privately with this student
-                  </p>
-                  <p className="font-mono text-2xl font-bold tracking-wider text-[#F3F6FA] tabular-nums">
-                    {lastIssuedInvite.code}
-                  </p>
-                  <p className="text-xs text-[#94A3B8]">
-                    {lastIssuedInvite.studentName ? `${lastIssuedInvite.studentName} · ` : ''}
-                    {lastIssuedInvite.boundEmail
-                      ? `Locked to ${lastIssuedInvite.boundEmail}`
-                      : 'Single-use (unlocked email)'}
-                    {lastIssuedInvite.cohort ? ` · ${lastIssuedInvite.cohort}` : ''}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopyText(
-                        lastIssuedInvite.code,
-                        `code-${lastIssuedInvite.code}`,
-                        `Copied code ${lastIssuedInvite.code}`
-                      )
-                    }
-                    className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#F3F6FA] bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer whitespace-nowrap"
-                  >
-                    {copiedKey === `code-${lastIssuedInvite.code}` ? (
-                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
-                    )}
-                    Copy Code
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopyText(
-                        buildInviteShareMessage(lastIssuedInvite),
-                        `msg-${lastIssuedInvite.code}`,
-                        'Copied ready-to-send WhatsApp / email message'
-                      )
-                    }
-                    className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#08111A] bg-[#34D399] rounded-lg hover:bg-[#6EE7B7] cursor-pointer whitespace-nowrap"
-                  >
-                    {copiedKey === `msg-${lastIssuedInvite.code}` ? (
-                      <Check className="w-3.5 h-3.5" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    Copy WhatsApp Message
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Issued Passes Registry */}
-          <div className="bg-[#16191F] border border-[#2A303B] rounded-xl overflow-x-auto overscroll-x-contain">
-            <div className="p-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-[#F3F6FA]">Issued Access Passes ({invites.length})</h3>
-                <p className="text-xs text-[#7A8597] mt-0.5">
-                  Revoke any unused pass immediately if it was issued by mistake or forwarded.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['all', 'active', 'redeemed', 'revoked'] as const).map((statusKey) => (
-                  <button
-                    key={statusKey}
-                    type="button"
-                    onClick={() => setInviteFilter(statusKey)}
-                    className={`btn-tactile px-2.5 py-1 text-[11px] font-medium rounded-lg border capitalize cursor-pointer whitespace-nowrap ${
-                      inviteFilter === statusKey
-                        ? 'bg-[#38BDF8]/15 border-[#38BDF8]/50 text-[#38BDF8]'
-                        : 'bg-[#0F1114] border-[#2A303B] text-[#A3ADBC] hover:text-[#F3F6FA]'
-                    }`}
-                  >
-                    {statusKey}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#12151A] border-b border-white/[0.08] text-[#7A8597]">
-                <tr>
-                  <th className="py-2.5 px-4 font-semibold">Access Code</th>
-                  <th className="py-2.5 px-3 font-semibold">Recipient / Lock</th>
-                  <th className="py-2.5 px-3 font-semibold">Status</th>
-                  <th className="py-2.5 px-3 font-semibold">Issued / Redeemed</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06]">
-                {filteredInvites.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-[#7A8597]">
-                      No access passes match this filter yet.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredInvites.map((inv) => (
-                    <tr key={inv.code} className="hover:bg-[#1E232B]/50">
-                      <td className="py-3 px-4 font-mono font-semibold text-[#F3F6FA] whitespace-nowrap">
-                        {inv.code}
-                      </td>
-                      <td className="py-3 px-3">
-                        <p className="text-[#CBD5E1] font-medium">
-                          {inv.studentName || 'Any invited student'}
-                        </p>
-                        <p className="text-[11px] text-[#7A8597]">
-                          {inv.boundEmail ? `Locked to ${inv.boundEmail}` : 'Unlocked single-use'}
-                          {inv.cohort ? ` · ${inv.cohort}` : ''}
-                        </p>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {inv.status === 'active' ? (
-                          <span className="font-semibold text-[#34D399]">Active</span>
-                        ) : inv.status === 'redeemed' ? (
-                          <span className="font-semibold text-[#38BDF8]">Redeemed</span>
-                        ) : (
-                          <span className="font-semibold text-[#FB7185]">Revoked</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-[11px] text-[#94A3B8]">
-                        <p className="tabular-nums">
-                          Issued {inv.createdAtIso ? inv.createdAtIso.slice(0, 10) : '—'} by {inv.createdByName}
-                        </p>
-                        {inv.status === 'redeemed' && (
-                          <p className="text-[#7DD3FC] tabular-nums mt-0.5">
-                            Used by {inv.redeemedByEmail || 'student'}
-                            {inv.redeemedAtIso ? ` (${inv.redeemedAtIso.slice(0, 10)})` : ''}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                        {inv.status === 'active' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyText(
-                                  inv.code,
-                                  `row-code-${inv.code}`,
-                                  `Copied code ${inv.code}`
-                                )
-                              }
-                              className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[#CBD5E1] bg-[#0F1114] border border-[#2A303B] rounded-lg hover:border-[#38BDF8]/50 cursor-pointer"
-                            >
-                              {copiedKey === `row-code-${inv.code}` ? (
-                                <Check className="w-3 h-3 text-[#34D399]" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                              Copy
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyText(
-                                  buildInviteShareMessage(inv),
-                                  `row-msg-${inv.code}`,
-                                  'Copied WhatsApp message'
-                                )
-                              }
-                              className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/30 rounded-lg hover:bg-[#34D399]/20 cursor-pointer"
-                            >
-                              <Send className="w-3 h-3" />
-                              Message
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleRevokeInvite(inv.code)}
-                              className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[#FB7185] bg-[#0F1114] border border-[#FB7185]/30 rounded-lg hover:bg-[#FB7185]/10 cursor-pointer disabled:opacity-40"
-                            >
-                              <Ban className="w-3 h-3" />
-                              Revoke
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))
                 )}
               </tbody>
             </table>
@@ -2397,10 +2035,6 @@ export function OrgAdminPortal() {
                   <div>
                     <p className="text-[#7A8597]">Reminders</p>
                     <p className="font-mono text-lg font-semibold text-[#F3F6FA] tabular-nums">{resetPreview.reminders}</p>
-                  </div>
-                  <div>
-                    <p className="text-[#7A8597]">Access Passes</p>
-                    <p className="font-mono text-lg font-semibold text-[#F3F6FA] tabular-nums">{resetPreview.studentInvites}</p>
                   </div>
                 </div>
 

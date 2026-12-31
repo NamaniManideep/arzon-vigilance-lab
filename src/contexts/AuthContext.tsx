@@ -11,8 +11,7 @@ import {
   updateProfile as firebaseUpdateProfile,
   type User,
 } from 'firebase/auth';
-import { deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
-import { INVITE_CODE_REGEX } from '../lib/adminOps';
+import { deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   auth,
   db,
@@ -63,7 +62,6 @@ interface AuthContextValue {
     targetRole: string;
     departmentTitle?: string;
     requestedRole?: UserRole;
-    accessCode?: string;
   }) => Promise<void>;
   updateProfileFields: (data: {
     fullName: string;
@@ -77,7 +75,6 @@ interface AuthContextValue {
     departmentTitle?: string;
   }) => Promise<void>;
   requestStudentUpgrade: (options?: {
-    accessCode?: string;
     mobileNumber?: string;
   }) => Promise<void>;
   touchActivity: () => Promise<void>;
@@ -576,7 +573,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       targetRole: string;
       departmentTitle?: string;
       requestedRole?: UserRole;
-      accessCode?: string;
     }) => {
       if (!firebaseUser) return;
       const userPath = `users/${firebaseUser.uid}`;
@@ -602,11 +598,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ? 'admin'
         : data.requestedRole || selectedPortal;
 
-      const invalidCodeMessage =
-        'This access pass is invalid, already used, revoked, or assigned to a different email address. Please confirm your exact code with your Arzon Global coordinator.';
-
       let createdAtIso = profile?.createdAtIso || new Date().toISOString();
-      let isPassValidationError = false;
       try {
         const snap = await getDoc(ref);
         if (snap.exists()) {
@@ -656,110 +648,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           createdAtIso = new Date().toISOString();
           const initialApproval: ApprovalStatus = isApprovedAdmin ? 'approved' : 'pending';
           const emailRaw = (firebaseUser.email || '').slice(0, 160);
-          const emailLower = emailRaw.toLowerCase();
 
-          if (!isApprovedAdmin && reqRole === 'student') {
-            const cleanCode = (data.accessCode || '').trim().toUpperCase();
-            if (!INVITE_CODE_REGEX.test(cleanCode)) {
-              isPassValidationError = true;
-              throw new Error(
-                'Please enter a valid Personal Student Access Pass in the format ARZ-XXXX-XXXX.'
-              );
-            }
-
-            const inviteRef = doc(db, 'studentInvites', cleanCode);
-            let inviteSnap;
-            try {
-              inviteSnap = await getDoc(inviteRef);
-            } catch {
-              isPassValidationError = true;
-              throw new Error(invalidCodeMessage);
-            }
-            if (!inviteSnap.exists()) {
-              isPassValidationError = true;
-              throw new Error(invalidCodeMessage);
-            }
-            const inv = inviteSnap.data();
-            const boundEmail = String(inv.boundEmail || '').trim().toLowerCase();
-            if (inv.status !== 'active' || (boundEmail && boundEmail !== emailLower)) {
-              isPassValidationError = true;
-              throw new Error(invalidCodeMessage);
-            }
-
-            const inviteCohort =
-              typeof inv.cohort === 'string' && inv.cohort.trim()
-                ? inv.cohort.trim().slice(0, 60)
-                : cleanCohort;
-
-            const batch = writeBatch(db);
-            batch.set(ref, {
-              uid: firebaseUser.uid,
-              fullName: cleanName,
-              email: emailRaw,
-              ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
-              role: 'student',
-              requestedRole: 'student',
-              isSuperAdmin: false,
-              approvalStatus: 'pending',
-              accessCode: cleanCode,
-              degree: data.degree,
-              ...(cleanCollege ? { collegeName: cleanCollege } : {}),
-              ...(cleanGradYear ? { graduationYear: cleanGradYear } : {}),
-              ...(cleanCity ? { city: cleanCity } : {}),
-              cohort: inviteCohort,
-              targetRole: cleanRole,
-              onboardingComplete: true,
-              lastActiveAt: serverTimestamp(),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            batch.update(inviteRef, {
-              status: 'redeemed',
-              redeemedByUid: firebaseUser.uid,
-              redeemedByEmail: emailLower,
-              redeemedAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-
-            try {
-              await batch.commit();
-            } catch (batchErr) {
-              const code =
-                typeof batchErr === 'object' && batchErr !== null && 'code' in batchErr
-                  ? String((batchErr as { code?: unknown }).code || '')
-                  : '';
-              if (code === 'permission-denied') {
-                isPassValidationError = true;
-                throw new Error(invalidCodeMessage);
-              }
-              throw batchErr;
-            }
-
-            setHasExistingDoc(true);
-            setLockedCategory('student');
-            setSelectedPortal('student');
-            setProfile({
-              uid: firebaseUser.uid,
-              fullName: cleanName,
-              email: emailRaw,
-              mobileNumber: cleanMobile.length >= 7 ? cleanMobile : undefined,
-              role: 'student',
-              requestedRole: 'student',
-              isSuperAdmin: false,
-              approvalStatus: 'pending',
-              accessCode: cleanCode,
-              degree: data.degree,
-              collegeName: cleanCollege || undefined,
-              graduationYear: cleanGradYear || undefined,
-              city: cleanCity || undefined,
-              cohort: inviteCohort,
-              targetRole: cleanRole,
-              onboardingComplete: true,
-              createdAtIso,
-              lastActiveAtIso: new Date().toISOString(),
-              recommendationTag: 'none',
-            });
-          } else if (!isApprovedAdmin && reqRole === 'lead') {
+          if (!isApprovedAdmin && reqRole === 'lead') {
             const demoCohort = cleanCohort || 'Demo Preview';
             await setDoc(ref, {
               uid: firebaseUser.uid,
@@ -854,9 +744,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         lastTouchRef.current = Date.now();
       } catch (err) {
-        if (isPassValidationError) {
-          throw err;
-        }
         handleFirestoreError(err, OperationType.WRITE, userPath);
       }
     },
@@ -960,7 +847,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const requestStudentUpgrade = useCallback(
-    async (options?: { accessCode?: string; mobileNumber?: string }) => {
+    async (options?: { mobileNumber?: string }) => {
       if (!firebaseUser || !profile) {
         throw new Error('Please sign in first.');
       }
@@ -969,105 +856,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const ref = doc(db, 'users', firebaseUser.uid);
-      const emailLower = (firebaseUser.email || profile.email || '').trim().toLowerCase();
-      const cleanCode = (options?.accessCode || '').trim().toUpperCase();
       const cleanMobile = (options?.mobileNumber || '')
         .replace(/[^\d+\s()-]/g, '')
         .trim()
         .slice(0, 20);
 
-      const invalidCodeMessage =
-        'This access pass is invalid, already used, revoked, or assigned to a different email address. Please confirm your exact code with your Arzon Global coordinator, or leave the pass field blank to request manual approval.';
-
-      if (cleanCode) {
-        if (!INVITE_CODE_REGEX.test(cleanCode)) {
-          throw new Error(
-            'Please enter a valid Access Pass in the format ARZ-XXXX-XXXX, or leave it blank to request Admin approval.'
-          );
-        }
-        const inviteRef = doc(db, 'studentInvites', cleanCode);
-        let inviteSnap;
-        try {
-          inviteSnap = await getDoc(inviteRef);
-        } catch {
-          throw new Error(invalidCodeMessage);
-        }
-        if (!inviteSnap.exists()) {
-          throw new Error(invalidCodeMessage);
-        }
-        const inv = inviteSnap.data();
-        const boundEmail = String(inv.boundEmail || '').trim().toLowerCase();
-        if (inv.status !== 'active' || (boundEmail && boundEmail !== emailLower)) {
-          throw new Error(invalidCodeMessage);
-        }
-        const inviteCohort =
-          typeof inv.cohort === 'string' && inv.cohort.trim()
-            ? inv.cohort.trim().slice(0, 60)
-            : profile.cohort || 'Hyderabad Cohort 2026';
-
-        const batch = writeBatch(db);
-        batch.update(ref, {
-          requestedRole: 'student',
-          approvalStatus: 'pending',
-          accessCode: cleanCode,
-          cohort: inviteCohort,
-          ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
-          updatedAt: serverTimestamp(),
-        });
-        batch.update(inviteRef, {
-          status: 'redeemed',
-          redeemedByUid: firebaseUser.uid,
-          redeemedByEmail: emailLower,
-          redeemedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-
-        try {
-          await batch.commit();
-        } catch (err) {
-          const code =
-            typeof err === 'object' && err !== null && 'code' in err
-              ? String((err as { code?: unknown }).code || '')
-              : '';
-          if (code === 'permission-denied') {
-            throw new Error(invalidCodeMessage);
-          }
-          throw err;
-        }
-
-        setProfile((prev) =>
-          prev
-            ? {
-                ...prev,
-                requestedRole: 'student',
-                approvalStatus: 'pending',
-                accessCode: cleanCode,
-                cohort: inviteCohort,
-                mobileNumber: cleanMobile.length >= 7 ? cleanMobile : prev.mobileNumber,
-              }
-            : prev
-        );
-      } else {
-        if (profile.requestedRole === 'student' && profile.approvalStatus === 'pending') {
-          return;
-        }
-        await updateDoc(ref, {
-          requestedRole: 'student',
-          approvalStatus: 'pending',
-          ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
-          updatedAt: serverTimestamp(),
-        });
-        setProfile((prev) =>
-          prev
-            ? {
-                ...prev,
-                requestedRole: 'student',
-                approvalStatus: 'pending',
-                mobileNumber: cleanMobile.length >= 7 ? cleanMobile : prev.mobileNumber,
-              }
-            : prev
-        );
+      if (profile.requestedRole === 'student' && profile.approvalStatus === 'pending') {
+        return;
       }
+      await updateDoc(ref, {
+        requestedRole: 'student',
+        approvalStatus: 'pending',
+        ...(cleanMobile.length >= 7 ? { mobileNumber: cleanMobile } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              requestedRole: 'student',
+              approvalStatus: 'pending',
+              mobileNumber: cleanMobile.length >= 7 ? cleanMobile : prev.mobileNumber,
+            }
+          : prev
+      );
     },
     [firebaseUser, profile]
   );

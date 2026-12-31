@@ -456,7 +456,6 @@ export async function syncPortalDataToSheet(payload: PortalSheetSyncPayload): Pr
     'Graduation Year',
     'City',
     'Cohort',
-    'Access Pass',
     'Submitted Date',
   ];
 
@@ -477,7 +476,6 @@ export async function syncPortalDataToSheet(payload: PortalSheetSyncPayload): Pr
       safeSheetText(u.graduationYear || ''),
       safeSheetText(u.city || ''),
       safeSheetText(u.cohort),
-      safeSheetText(u.accessCode || ''),
       safeSheetText(u.createdAtIso ? u.createdAtIso.slice(0, 10) : ''),
     ]),
   ];
