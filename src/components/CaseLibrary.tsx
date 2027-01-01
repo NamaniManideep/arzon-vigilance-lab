@@ -11,6 +11,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { CASE_SPECIALTIES, SYNTHETIC_CASES } from '../data/cases';
+import task12WeekArt from '../assets/images/pv_icsr_anatomy_xray_1798830381682.jpg';
 
 type StatusFilter = 'all' | 'unlocked' | 'graded' | 'draft' | 'locked';
 
@@ -141,14 +142,19 @@ export function CaseLibrary({
 
   return (
     <div className="max-w-[1300px] mx-auto space-y-6">
-      {/* Clean Architectural Header (No AI background photo) */}
-      <section
-        className="relative overflow-hidden rounded-2xl border border-[#2A303B]"
-        style={{
-          background:
-            'radial-gradient(ellipse 65% 110% at 88% 15%, rgba(16,185,129,0.16), transparent 60%), radial-gradient(ellipse 55% 90% at 15% 100%, rgba(56,189,248,0.1), transparent 65%), linear-gradient(120deg, #10141A 0%, #161B23 100%)',
-        }}
-      >
+      {/* Dark Clinical Hero Header */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#2A303B] bg-[#070B10]">
+        <img
+          src={task12WeekArt}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right opacity-65"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090D12] via-[#090D12]/82 to-[#090D12]/18"
+          aria-hidden="true"
+        />
         <div className="relative p-5 sm:p-6 lg:p-8 flex flex-col xl:flex-row xl:items-end justify-between gap-4">
           <div className="min-w-0">
             <p className="text-xs font-mono text-[#34D399] mb-1.5">

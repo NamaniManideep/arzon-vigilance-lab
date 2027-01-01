@@ -15,6 +15,7 @@ import { PROJECT_DELIVERABLES } from '../data/curriculum';
 import { LITERATURE_ABSTRACTS } from '../data/literatureAndQuiz';
 import { downloadTextFile } from '../lib/pvEngine';
 import type { AppView, LitScreeningEntry, LiteratureWorkspaceState } from '../types/pv';
+import project1LitArt from '../assets/images/pv_literature_signal_xray_1798830381442.jpg';
 
 export function LiteratureDesk({
   onOpenCase,
@@ -322,14 +323,19 @@ export function LiteratureDesk({
 
   return (
     <div className="max-w-[1440px] mx-auto space-y-5">
-      {/* Clean Architectural Header (No AI background photo) */}
-      <div
-        className="relative overflow-hidden border border-[#2A303B] rounded-2xl"
-        style={{
-          background:
-            'radial-gradient(ellipse 65% 110% at 88% 20%, rgba(56,189,248,0.14), transparent 62%), linear-gradient(120deg, #10141A 0%, #161B23 100%)',
-        }}
-      >
+      {/* Dark Clinical Hero Header */}
+      <div className="relative overflow-hidden border border-[#2A303B] rounded-2xl bg-[#070B10]">
+        <img
+          src={project1LitArt}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right opacity-65"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090D12] via-[#090D12]/82 to-[#090D12]/18"
+          aria-hidden="true"
+        />
         <div className="relative p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="text-xs font-mono text-[#38BDF8] mb-1">

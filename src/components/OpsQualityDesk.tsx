@@ -14,6 +14,7 @@ import {
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { PROJECT_DELIVERABLES } from '../data/curriculum';
 import { downloadTextFile } from '../lib/pvEngine';
+import project2OpsArt from '../assets/images/pv_ops_sla_audit_xray_1798830382765.jpg';
 import type {
   AppView,
   OpsCapaEntry,
@@ -264,14 +265,19 @@ const CAPA_TEMPLATE = {
 
   return (
     <div className="max-w-[1440px] mx-auto space-y-5">
-      {/* Clean Architectural Header (No AI background photo) */}
-      <div
-        className="no-print relative overflow-hidden border border-[#2A303B] rounded-2xl"
-        style={{
-          background:
-            'radial-gradient(ellipse 65% 110% at 88% 20%, rgba(16,185,129,0.12), transparent 62%), radial-gradient(ellipse 50% 90% at 15% 100%, rgba(56,189,248,0.08), transparent 65%), linear-gradient(120deg, #10141A 0%, #161B23 100%)',
-        }}
-      >
+      {/* Dark Clinical Hero Header */}
+      <div className="no-print relative overflow-hidden border border-[#2A303B] rounded-2xl bg-[#070B10]">
+        <img
+          src={project2OpsArt}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right opacity-65"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090D12] via-[#090D12]/82 to-[#090D12]/18"
+          aria-hidden="true"
+        />
         <div className="relative p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="text-xs font-mono text-[#38BDF8] mb-1">
