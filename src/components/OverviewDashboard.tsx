@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
-  Circle,
   ClipboardCheck,
   Compass,
   FileSearch,
@@ -21,7 +20,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import {
   ASSESSMENT_WEIGHTS,
-  COMPLETION_CRITERIA,
   CORE_COMPETENCIES,
   CURRICULUM_ROADMAP,
 } from '../data/curriculum';
@@ -34,6 +32,7 @@ import {
   Project2OpsGraphic,
   Task12WeekGraphic,
 } from './ProgramCardGraphics';
+import { CompletionGatesGraphic, type CompletionGateItem } from './CompletionGatesGraphic';
 import mentorAbbasImg from '../assets/images/mentor_abbas_real.webp';
 
 export function OverviewDashboard({
@@ -300,12 +299,56 @@ export function OverviewDashboard({
   };
   const rightNowChecklist = getChecklistForStage(selectedStageIdx);
 
-  const criterionStatus = [
-    progress.total >= 70,
-    progress.finalExamSubmitted && progress.finalExamAccuracy >= 90,
-    progress.finalExamSubmitted && progress.finalExamCritErrors === 0,
-    progress.viva >= 10,
-    gradedPracticeCount >= 1 && screenedCount >= 5 && ops.capas.length >= 1,
+  const projCaseDone = Math.min(1, gradedPracticeCount);
+  const projLitDone = Math.min(5, screenedCount);
+  const projCapaDone = Math.min(1, ops.capas.length);
+  const completionGates: CompletionGateItem[] = [
+    {
+      id: 'overall',
+      label: 'Overall Weighted Score',
+      target: 'Goal ≥70%',
+      valueLabel: `${progress.total}%`,
+      ratio: Math.min(1, Math.max(0, progress.total / 70)),
+      met: progress.total >= 70,
+    },
+    {
+      id: 'final-acc',
+      label: 'Final Case Accuracy',
+      target: 'Goal ≥90%',
+      valueLabel: progress.finalExamSubmitted ? `${progress.finalExamAccuracy}%` : 'Pending',
+      ratio: progress.finalExamSubmitted ? Math.min(1, Math.max(0, progress.finalExamAccuracy / 90)) : 0,
+      met: progress.finalExamSubmitted && progress.finalExamAccuracy >= 90,
+    },
+    {
+      id: 'crit-err',
+      label: 'Final Critical Errors',
+      target: 'Goal 0',
+      valueLabel: progress.finalExamSubmitted ? `${progress.finalExamCritErrors} open` : 'Pending',
+      ratio:
+        progress.finalExamSubmitted && progress.finalExamCritErrors === 0
+          ? 1
+          : progress.finalExamSubmitted
+          ? 0.4
+          : 0,
+      met: progress.finalExamSubmitted && progress.finalExamCritErrors === 0,
+      alert: progress.finalExamSubmitted && progress.finalExamCritErrors > 0,
+    },
+    {
+      id: 'viva',
+      label: 'Technical Viva Review',
+      target: 'Goal ≥10/15',
+      valueLabel: `${progress.viva} / 15`,
+      ratio: Math.min(1, Math.max(0, progress.viva / 10)),
+      met: progress.viva >= 10,
+    },
+    {
+      id: 'projects',
+      label: 'Projects & 12-Week Task',
+      target: '1 case · 5 lit · 1 CAPA',
+      valueLabel: `${projCaseDone}/1 · ${projLitDone}/5 · ${projCapaDone}/1`,
+      ratio: (projCaseDone + projLitDone / 5 + projCapaDone) / 3,
+      met: gradedPracticeCount >= 1 && screenedCount >= 5 && ops.capas.length >= 1,
+    },
   ];
 
   const weightValues: Record<string, number> = {
@@ -1163,30 +1206,9 @@ export function OverviewDashboard({
           </div>
 
           <div
-            className="lg:col-span-5 border border-[#38BDF8]/25 rounded-xl p-6 flex flex-col justify-between"
-            style={{
-              background: 'linear-gradient(155deg, #16191F 0%, #101A26 100%)',
-            }}
+            className="lg:col-span-5 border border-[#38BDF8]/25 rounded-xl p-6 flex flex-col justify-between bg-gradient-to-br from-[#16191F] to-[#101A26]"
           >
-            <div>
-              <h2 className="text-xl font-semibold text-[#F3F6FA] mb-1">Completion Criteria</h2>
-              <p className="text-xs text-[#A3ADBC] mb-5">All 5 gates required for final sign-off</p>
-              <ul className="space-y-3">
-                {COMPLETION_CRITERIA.map((text, idx) => {
-                  const met = criterionStatus[idx];
-                  return (
-                    <li key={text} className="flex items-start gap-2.5 text-sm leading-snug">
-                      {met ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
-                      ) : (
-                        <Circle className="w-4 h-4 text-[#475569] shrink-0 mt-0.5" />
-                      )}
-                      <span className={met ? 'text-[#F3F6FA]' : 'text-[#A3ADBC]'}>{text}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+            <CompletionGatesGraphic gates={completionGates} />
 
             <div className="mt-6 pt-4 border-t border-white/[0.1] flex items-center gap-3.5">
               <img
