@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Compass,
   FileSpreadsheet,
+  Gamepad2,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -28,6 +29,8 @@ interface AppShellProps {
   onNavigate: (view: AppView) => void;
   breadcrumb: string;
   topAction?: React.ReactNode;
+  onOpenBreak?: () => void;
+  breakDisabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -46,7 +49,7 @@ const NAV_ITEMS: {
   { id: 'admin', label: 'Admin Portal', icon: Shield, adminOnly: true },
 ];
 
-export function AppShell({ activeView, onNavigate, breadcrumb, topAction, children }: AppShellProps) {
+export function AppShell({ activeView, onNavigate, breadcrumb, topAction, onOpenBreak, breakDisabled, children }: AppShellProps) {
   const { profile, isSuperAdmin, isOrgAdmin, isLead, updateProfileFields, signOut } = useAuth();
   const {
     saveStatus,
@@ -208,6 +211,17 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
               </React.Fragment>
             );
           })}
+          {onOpenBreak && (
+            <button
+              type="button"
+              onClick={onOpenBreak}
+              disabled={breakDisabled}
+              className="btn-tactile w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer whitespace-nowrap border bg-transparent border-transparent text-[#6EE7B7] hover:bg-[#10B981]/10 hover:border-[#34D399]/30 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0" />
+              <span className="truncate flex-1 text-left">Brain Break</span>
+            </button>
+          )}
         </nav>
 
         <div className="px-4 py-3.5 border-t border-white/[0.08] text-[11px] text-[#7A8597] leading-relaxed flex items-start gap-2">
@@ -283,6 +297,20 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
                   </button>
                 );
               })}
+              {onOpenBreak && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenBreak();
+                    setMobileOpen(false);
+                  }}
+                  disabled={breakDisabled}
+                  className="btn-tactile w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium border border-transparent text-[#6EE7B7] hover:bg-[#10B981]/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Gamepad2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate flex-1 text-left">Brain Break</span>
+                </button>
+              )}
             </nav>
             <div className="p-3 border-t border-white/[0.08] space-y-2">
               <button
@@ -336,6 +364,19 @@ export function AppShell({ activeView, onNavigate, breadcrumb, topAction, childr
               <span className="inline-flex items-center text-[11px] sm:text-xs font-medium text-[#34D399] whitespace-nowrap max-w-[110px] sm:max-w-none truncate">
                 {saveStatus}
               </span>
+            )}
+            {onOpenBreak && (
+              <button
+                type="button"
+                onClick={onOpenBreak}
+                disabled={breakDisabled}
+                className="btn-tactile inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-[#6EE7B7] hover:text-white bg-[#16191F] border border-[#2A303B] rounded-lg hover:border-[#34D399]/50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                aria-label="Take a quick break game"
+                title={breakDisabled ? 'Unavailable during an active timed exam' : 'Take a quick break (Signal Bloom)'}
+              >
+                <Gamepad2 className="w-4 h-4" />
+                <span className="hidden sm:inline">Break</span>
+              </button>
             )}
             <button
               type="button"

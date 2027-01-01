@@ -20,6 +20,7 @@ const LiteratureDesk = lazy(() => import('./components/LiteratureDesk').then((m)
 const OpsQualityDesk = lazy(() => import('./components/OpsQualityDesk').then((m) => ({ default: m.OpsQualityDesk })));
 const OrgAdminPortal = lazy(() => import('./components/OrgAdminPortal').then((m) => ({ default: m.OrgAdminPortal })));
 const PlatformGuide = lazy(() => import('./components/PlatformGuide').then((m) => ({ default: m.PlatformGuide })));
+const SignalBloomGame = lazy(() => import('./components/SignalBloomGame').then((m) => ({ default: m.SignalBloomGame })));
 
 const VALID_VIEWS: AppView[] = ['overview', 'library', 'icsr', 'literature', 'ops', 'assessment', 'guide', 'admin'];
 
@@ -75,6 +76,7 @@ function AppContent() {
   const [dirtyLit, setDirtyLit] = useState(false);
   const [dirtyOps, setDirtyOps] = useState(false);
   const [examActive, setExamActive] = useState(false);
+  const [breakOpen, setBreakOpen] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<{
     reason: string;
     onConfirm: () => void;
@@ -381,6 +383,12 @@ function AppContent() {
       breadcrumb={
         activeView === 'icsr' ? `ICSR Workbench · ${selectedCaseId}` : BREADCRUMBS[activeView]
       }
+      onOpenBreak={() => {
+        if (!(activeView === 'assessment' && examActive)) {
+          setBreakOpen(true);
+        }
+      }}
+      breakDisabled={activeView === 'assessment' && examActive}
     >
       {loadError && (
         <div className="no-print max-w-[1260px] mx-auto mb-4 p-4 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/35 text-xs text-[#FECDD3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -532,6 +540,17 @@ function AppContent() {
             </div>
           </div>
         </div>
+      )}
+      {breakOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-[#091316] flex items-center justify-center text-sm text-[#9CC5C0]">
+              Loading Signal Bloom...
+            </div>
+          }
+        >
+          <SignalBloomGame onClose={() => setBreakOpen(false)} />
+        </Suspense>
       )}
     </AppShell>
   );
