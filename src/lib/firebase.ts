@@ -70,6 +70,50 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isCallableUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = String((error as { code?: unknown }).code || '').toLowerCase();
+  const msg = String((error as { message?: unknown }).message || '').toLowerCase();
+  return (
+    code.includes('functions/not-found') ||
+    code.includes('functions/unavailable') ||
+    code.includes('functions/internal') ||
+    code.includes('functions/deadline-exceeded') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('cors') ||
+    msg.includes('not found') ||
+    msg.includes('unavailable') ||
+    msg.includes('internal')
+  );
+}
+
+export function formatActionError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  if (!raw) return fallback;
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) return formatActionError(new Error(parsed.error), fallback);
+    } catch {
+      return fallback;
+    }
+  }
+  const low = raw.toLowerCase();
+  if (
+    low.includes('functions/not-found') ||
+    low.includes('functions/unavailable') ||
+    low.includes('cors') ||
+    low.includes('failed to fetch') ||
+    low === 'internal'
+  ) {
+    return 'The grading backend function is not deployed on this Firebase project yet. Deploy Cloud Functions (Blaze plan) to enable live student grading submissions.';
+  }
+  if (low.includes('missing or insufficient permissions') || low.includes('permission-denied')) {
+    return 'Permission denied while saving your work. Confirm your account is approved and try again.';
+  }
+  return raw;
+}
+
 let connectionTested = false;
 export async function testConnection(): Promise<boolean> {
   if (connectionTested) return true;

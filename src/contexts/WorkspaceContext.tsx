@@ -21,7 +21,15 @@ import {
   INITIAL_OPS_RECONCILIATION,
   LITERATURE_ABSTRACTS,
 } from '../data/literatureAndQuiz';
-import { db, functions, handleFirestoreError, OperationType } from '../lib/firebase';
+import { QUIZ_QUESTION_BANK } from '../data/quizBank';
+import {
+  db,
+  formatActionError,
+  functions,
+  handleFirestoreError,
+  isCallableUnavailableError,
+  OperationType,
+} from '../lib/firebase';
 import {
   computeLiteraturePoints,
   computeOpsPoints,
@@ -30,9 +38,11 @@ import {
   gradeIcsrSubmission,
   MIN_PASS_ACCURACY_TO_UNLOCK,
   REQUIRED_CASES_PER_WEEK,
+  resolvePreservedCaseScore,
   safeSerializeJson,
   type WeekUnlockProgress,
 } from '../lib/pvEngine';
+import { buildShuffledExam, EXAM_QUESTION_COUNT } from '../lib/quizEngine';
 import {
   DEMO_CASE_IDS,
   type AssessmentWorkspaceState,
@@ -443,12 +453,65 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           finalCriticalCount = res.data.criticalErrorCount;
           storedGrade = res.data.grade;
         } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, path);
+          if (isCallableUnavailableError(err)) {
+            const evalGrade = gradeIcsrSubmission(spec, payload);
+            const preserved = resolvePreservedCaseScore(
+              existing
+                ? {
+                    status: existing.status,
+                    accuracyScore: existing.accuracyScore,
+                    criticalErrorCount: existing.criticalErrorCount,
+                  }
+                : undefined,
+              evalGrade.accuracyScore,
+              evalGrade.criticalErrors.length,
+              submitForGrade
+            );
+            finalStatus = preserved.status === 'graded' ? 'graded' : 'draft';
+            finalAccuracy = preserved.accuracyScore;
+            finalCriticalCount = preserved.criticalErrorCount;
+            storedGrade = evalGrade;
+            const serialized = safeSerializeJson({ payload, grade: storedGrade }, 59500);
+            try {
+              const ref = doc(db, 'users', uid, 'caseWork', caseId);
+              const snap = await getDoc(ref);
+              if (snap.exists()) {
+                await updateDoc(ref, {
+                  status: finalStatus,
+                  accuracyScore: finalAccuracy,
+                  criticalErrorCount: finalCriticalCount,
+                  payloadJson: serialized,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                await setDoc(ref, {
+                  caseId,
+                  ownerId: uid,
+                  status: finalStatus,
+                  isFinalExam,
+                  accuracyScore: finalAccuracy,
+                  criticalErrorCount: finalCriticalCount,
+                  payloadJson: serialized,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            } catch (writeErr) {
+              console.error('Admin direct caseWork save failed:', writeErr);
+              throw new Error(formatActionError(writeErr, 'Could not save your graded case right now.'));
+            }
+          } else {
+            console.error('submitIcsrCase failed:', err);
+            throw new Error(formatActionError(err, 'Could not submit your case for grading. Please try again.'));
+          }
         }
       } else {
-        const draftGrade = gradeIcsrSubmission(spec, payload);
-        storedGrade = existing?.grade ?? draftGrade;
-        const serialized = safeSerializeJson({ payload, grade: storedGrade }, 59500);
+        // Never leak the gold answer key into an ungraded draft
+        storedGrade = existing?.grade;
+        const serialized = safeSerializeJson(
+          storedGrade ? { payload, grade: storedGrade } : { payload },
+          59500
+        );
         try {
           const ref = doc(db, 'users', uid, 'caseWork', caseId);
           const snap = await getDoc(ref);
@@ -471,7 +534,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             });
           }
         } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, path);
+          console.error('Draft save failed:', path, err);
+          throw new Error(formatActionError(err, 'Could not save your draft right now. Please try again.'));
         }
       }
 
@@ -509,7 +573,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (failedDocs.literature) {
         throw new Error('Your Literature Desk data failed to load. Please retry loading before saving.');
       }
-      safeSerializeJson(next, 59500);
+      const serialized = safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/literature`;
       try {
         const callable = httpsCallable<{ docId: 'literature'; payload: LiteratureWorkspaceState }, unknown>(
@@ -521,10 +585,46 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         touchActivity();
         showSaved('Literature saved');
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
+        if (isCallableUnavailableError(err)) {
+          const screenedCount = Object.values(next.screenings || {}).filter(
+            (s) => s?.decision && s.decision !== 'unscreened'
+          ).length;
+          const includedCount = Object.values(next.screenings || {}).filter(
+            (s) => s?.decision === 'include'
+          ).length;
+          try {
+            const ref = doc(db, 'users', uid, 'workspace', 'literature');
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+              await updateDoc(ref, {
+                screenedCount,
+                includedCount,
+                payloadJson: serialized,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              await setDoc(ref, {
+                ownerId: uid,
+                screenedCount,
+                includedCount,
+                payloadJson: serialized,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            setLiterature(next);
+            touchActivity();
+            showSaved('Literature saved');
+            return;
+          } catch (writeErr) {
+            console.error('Admin direct literature save failed:', path, writeErr);
+            throw new Error(formatActionError(writeErr, 'Could not save your literature progress right now.'));
+          }
+        }
+        console.error('syncWorkspaceProgress (literature) failed:', path, err);
+        throw new Error(formatActionError(err, 'Could not save your literature progress. Please try again.'));
       }
     },
-    [uid, isLead, failedDocs.literature, showSaved, touchActivity]
+    [uid, isLead, isTrainer, failedDocs.literature, showSaved, touchActivity]
   );
 
   const saveOps = useCallback(
@@ -536,7 +636,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (failedDocs.ops) {
         throw new Error('Your Operations Desk data failed to load. Please retry loading before saving.');
       }
-      safeSerializeJson(next, 59500);
+      const serialized = safeSerializeJson(next, 59500);
       const path = `users/${uid}/workspace/ops`;
       try {
         const callable = httpsCallable<{ docId: 'ops'; payload: OpsQualityWorkspaceState }, unknown>(
@@ -548,10 +648,42 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         touchActivity();
         showSaved('Operations desk saved');
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
+        if (isCallableUnavailableError(err)) {
+          const qcCount = Array.isArray(next.qcErrors) ? next.qcErrors.length : 0;
+          const capaCount = Array.isArray(next.capas) ? next.capas.length : 0;
+          try {
+            const ref = doc(db, 'users', uid, 'workspace', 'ops');
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+              await updateDoc(ref, {
+                qcCount,
+                capaCount,
+                payloadJson: serialized,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              await setDoc(ref, {
+                ownerId: uid,
+                qcCount,
+                capaCount,
+                payloadJson: serialized,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            setOps(next);
+            touchActivity();
+            showSaved('Operations desk saved');
+            return;
+          } catch (writeErr) {
+            console.error('Admin direct ops save failed:', path, writeErr);
+            throw new Error(formatActionError(writeErr, 'Could not save your Operations Desk progress right now.'));
+          }
+        }
+        console.error('syncWorkspaceProgress (ops) failed:', path, err);
+        throw new Error(formatActionError(err, 'Could not save your Operations Desk progress. Please try again.'));
       }
     },
-    [uid, isLead, failedDocs.ops, showSaved, touchActivity]
+    [uid, isLead, isTrainer, failedDocs.ops, showSaved, touchActivity]
   );
 
   const saveAssessment = useCallback(
@@ -584,7 +716,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         touchActivity();
         showSaved('Assessment saved');
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
+        console.error('saveAssessment failed:', path, err);
+        throw new Error(formatActionError(err, 'Could not save your assessment progress. Please try again.'));
       }
     },
     [uid, failedDocs.assessment, showSaved, touchActivity]
@@ -593,6 +726,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const submitTimedQuizAttempt = useCallback(
     async (attemptSeed: string, answers: Record<string, number>, timeSpentSec: number) => {
       if (!uid) throw new Error('Not authenticated');
+      if (isLead) {
+        throw new Error('The Timed Exam is locked in Free Demo mode. Request Student approval to unlock it.');
+      }
       if (failedDocs.assessment) {
         throw new Error('Your Assessment data failed to load. Please retry loading before saving.');
       }
@@ -620,11 +756,66 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         showSaved(`Quiz graded (${data.quizScore}%)`);
         return data;
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-        throw err;
+        if (isCallableUnavailableError(err)) {
+          if (assessment.quizAttemptSeed === attemptSeed && assessment.quizSubmitted) {
+            throw new Error('This quiz attempt has already been submitted.');
+          }
+          const questions = buildShuffledExam(QUIZ_QUESTION_BANK, attemptSeed, EXAM_QUESTION_COUNT);
+          let correctCount = 0;
+          for (const q of questions) {
+            if (answers[q.id] === q.correctIndex) correctCount += 1;
+          }
+          const totalQuestions = questions.length || EXAM_QUESTION_COUNT;
+          const quizScore = Math.round((correctCount / totalQuestions) * 100);
+          const prevBest = Number(assessment.quizBestScore ?? assessment.quizScore ?? 0);
+          const quizBestScore = Math.max(quizScore, prevBest);
+          const quizAttempts = Number(assessment.quizAttempts || 0) + 1;
+          const nextAsm: AssessmentWorkspaceState = {
+            ...assessment,
+            quizAnswers: answers,
+            quizSubmitted: true,
+            quizScore: quizBestScore,
+            quizBestScore,
+            quizAttempts,
+            quizAttemptSeed: attemptSeed,
+            quizTimeSpentSec: Math.max(1, Math.min(3600, Math.round(Number(timeSpentSec || 1)))),
+            quizCorrectCount: correctCount,
+            quizTotalQuestions: totalQuestions,
+          };
+          const serialized = safeSerializeJson(nextAsm, 59500);
+          try {
+            const ref = doc(db, 'users', uid, 'workspace', 'assessment');
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+              await updateDoc(ref, {
+                quizScore: quizBestScore,
+                signalLabCompleted: Boolean(nextAsm.signalLabCompleted),
+                payloadJson: serialized,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              await setDoc(ref, {
+                ownerId: uid,
+                quizScore: quizBestScore,
+                signalLabCompleted: Boolean(nextAsm.signalLabCompleted),
+                payloadJson: serialized,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            setAssessment(nextAsm);
+            touchActivity();
+            showSaved(`Quiz graded (${quizScore}%)`);
+            return { quizScore, quizBestScore, correctCount, totalQuestions, quizAttempts };
+          } catch (writeErr) {
+            console.error('Admin direct quiz save failed:', path, writeErr);
+            throw new Error(formatActionError(writeErr, 'Could not save your exam result right now.'));
+          }
+        }
+        console.error('submitTimedQuiz failed:', path, err);
+        throw new Error(formatActionError(err, 'Could not submit your exam attempt. Please try again.'));
       }
     },
-    [uid, failedDocs.assessment, showSaved, touchActivity]
+    [uid, isLead, assessment, failedDocs.assessment, showSaved, touchActivity]
   );
 
   const promoteLitToCase = useCallback(
@@ -642,8 +833,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const targetSpec = targetCaseId
         ? SYNTHETIC_CASES.find((c) => c.id === targetCaseId)
         : undefined;
+      const { weekProgress: currentWp } = computeWeekUnlockStatus(
+        caseWorks,
+        SYNTHETIC_CASES,
+        Boolean(isTrainer && trainerUnlockAll),
+        profile?.unlockedWeekOverride
+      );
+      const targetUnlocked = Boolean(
+        targetSpec && (isTrainer && trainerUnlockAll ? true : currentWp[targetSpec.weekNumber]?.unlocked)
+      );
       const shouldAppendToCase = Boolean(
-        targetSpec && (!targetSpec.isFinalExam || caseWorks[targetSpec.id]?.status !== 'graded' || isTrainer)
+        targetSpec &&
+          targetUnlocked &&
+          (!targetSpec.isFinalExam || caseWorks[targetSpec.id]?.status !== 'graded' || isTrainer)
       );
       if (targetSpec && shouldAppendToCase) {
         const existingPayload = caseWorks[targetSpec.id]?.payload || createBlankIcsrPayload(targetSpec);
@@ -679,7 +881,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       await saveLiterature(nextLit);
       return nextLit;
     },
-    [isLead, isTrainer, caseWorks, literature, saveCaseWork, saveLiterature]
+    [
+      isLead,
+      isTrainer,
+      trainerUnlockAll,
+      profile?.unlockedWeekOverride,
+      caseWorks,
+      literature,
+      saveCaseWork,
+      saveLiterature,
+    ]
   );
 
   const computeWeightedProgress = useCallback(() => {

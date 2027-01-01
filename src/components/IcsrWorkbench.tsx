@@ -226,7 +226,9 @@ export function IcsrWorkbench({
       setDirty(false);
       setSavedNotice(
         submitForGrade
-          ? `Graded: ${rec.accuracyScore}% (${rec.criticalErrorCount} critical error${rec.criticalErrorCount === 1 ? '' : 's'}).`
+          ? rec.grade && rec.grade.accuracyScore < rec.accuracyScore
+            ? `Retake: ${rec.grade.accuracyScore}% · Best ${rec.accuracyScore}% kept (${rec.criticalErrorCount} critical error${rec.criticalErrorCount === 1 ? '' : 's'}).`
+            : `Graded: ${rec.accuracyScore}% (${rec.criticalErrorCount} critical error${rec.criticalErrorCount === 1 ? '' : 's'}).`
           : 'Draft saved.'
       );
       if (submitForGrade) setWorkTab('qc');
@@ -1307,7 +1309,7 @@ export function IcsrWorkbench({
                   <button
                     type="button"
                     onClick={() => handleSave(true)}
-                    disabled={saving || isFinalExamLocked}
+                    disabled={saving || !activeUnlocked || isFinalExamLocked}
                     className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1523,7 +1525,7 @@ export function IcsrWorkbench({
                 <button
                   type="button"
                   onClick={() => handleSave(true)}
-                  disabled={saving || isFinalExamLocked}
+                  disabled={saving || !activeUnlocked || isFinalExamLocked}
                   className="btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#08111A] bg-[#38BDF8] rounded-lg hover:bg-[#7DD3FC] cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />

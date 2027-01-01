@@ -30,6 +30,7 @@ export function LiteratureDesk({
     literature,
     saveLiterature,
     promoteLitToCase,
+    isCaseUnlocked,
     isProject2Unlocked,
     project2LockReason,
   } = useWorkspace();
@@ -700,8 +701,12 @@ export function LiteratureDesk({
                         setDraft(nextSaved);
                         setDirty(false);
                       }
-                      if (linkedCaseId) {
+                      if (linkedCaseId && isCaseUnlocked(linkedCaseId)) {
                         onOpenCase(linkedCaseId);
+                      } else if (linkedCaseId) {
+                        setPromoteNotice(
+                          `Saved ${selectedAbs.id} to your literature register. ${linkedCaseId} is in a locked week and will unlock as you progress.`
+                        );
                       } else {
                         setPromoteNotice(
                           `Saved ${selectedAbs.id} (${selectedAbs.extractedDrug || 'candidate safety report'}) and all current edits to your literature register.`
